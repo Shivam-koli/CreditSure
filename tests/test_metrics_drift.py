@@ -76,7 +76,7 @@ def test_segment_report_flags_a_bad_segment():
     rng = np.random.default_rng(5)
     n = 400
     y = rng.integers(0, 2, n)
-    p = np.where(np.arange(n) < 200, np.where(y[:200] == 1, 0.9, 0.1), rng.uniform(0, 1, 200))  # first half: near-perfect; second half: noise
+    p = np.concatenate([np.where(y[:200] == 1, 0.9, 0.1), rng.uniform(0, 1, 200)])  # first half: near-perfect; second half: noise
     labels = np.array(["good"] * 200 + ["bad"] * 200, dtype=object)
     out = {r["segment"]: r for r in segment_report(y, p, 0.5, labels)}
     assert out["good"]["roc_auc"] > out["bad"]["roc_auc"]
