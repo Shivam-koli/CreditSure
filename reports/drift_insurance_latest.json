@@ -1,55 +1,55 @@
 {
-  "name": "insurance:new",
-  "time": "2026-11-27T05:57:46+00:00",
+  "name": "insurance:recent",
+  "time": "2026-12-12T07:08:32+00:00",
   "n_reference": 6000,
-  "n_current": 500,
+  "n_current": 1051,
   "features": [
     {
       "feature": "age",
       "type": "numeric",
-      "psi": 0.0697,
-      "ks_stat": 0.0666,
-      "ks_pvalue": 0.0317924728546992,
+      "psi": 0.0095,
+      "ks_stat": 0.0136,
+      "ks_pvalue": 0.9956504986685205,
       "status": "stable",
       "missing_ref": 0.0017,
-      "missing_cur": 0.0
+      "missing_cur": 0.001
     },
     {
       "feature": "bmi",
       "type": "numeric",
-      "psi": 0.0513,
-      "ks_stat": 0.1036,
-      "ks_pvalue": 9.062159900241425e-05,
+      "psi": 0.0608,
+      "ks_stat": 0.086,
+      "ks_pvalue": 3.419786368022286e-06,
       "status": "stable",
       "missing_ref": 0.0033,
-      "missing_cur": 0.0
+      "missing_cur": 0.0029
     },
     {
       "feature": "children",
       "type": "numeric",
-      "psi": 0.0087,
-      "ks_stat": 0.0283,
-      "ks_pvalue": 0.8509443412674438,
+      "psi": 0.0045,
+      "ks_stat": 0.0207,
+      "ks_pvalue": 0.8364930204503845,
       "status": "stable",
       "missing_ref": 0.0192,
-      "missing_cur": 0.022
+      "missing_cur": 0.0162
     },
     {
       "feature": "sum_assured_inr",
       "type": "numeric",
-      "psi": 0.1343,
-      "ks_stat": 0.1166,
-      "ks_pvalue": 7.272119651872406e-06,
-      "status": "watch",
+      "psi": 0.0017,
+      "ks_stat": 0.0186,
+      "ks_pvalue": 0.915039079195222,
+      "status": "stable",
       "missing_ref": 0.016,
-      "missing_cur": 0.01
+      "missing_cur": 0.0228
     },
     {
       "feature": "city_tier",
       "type": "numeric",
-      "psi": 0.004,
-      "ks_stat": 0.0312,
-      "ks_pvalue": 0.7508172912616572,
+      "psi": 0.0006,
+      "ks_stat": 0.0119,
+      "ks_pvalue": 0.9994099411520557,
       "status": "stable",
       "missing_ref": 0.0,
       "missing_cur": 0.0
@@ -57,47 +57,47 @@
     {
       "feature": "sex",
       "type": "categorical",
-      "psi": 0.0129,
+      "psi": 0.0055,
       "status": "stable"
     },
     {
       "feature": "smoker",
       "type": "categorical",
-      "psi": 0.0121,
+      "psi": 0.001,
       "status": "stable"
     },
     {
       "feature": "pre_existing_condition",
       "type": "categorical",
-      "psi": 0.0078,
+      "psi": 0.0008,
       "status": "stable"
     },
     {
       "feature": "zone",
       "type": "categorical",
-      "psi": 0.0053,
+      "psi": 0.0133,
       "status": "stable"
     },
     {
       "feature": "occupation",
       "type": "categorical",
-      "psi": 0.0031,
+      "psi": 0.0068,
       "status": "stable"
     }
   ],
   "score_drift": {
-    "psi": 0.0375,
+    "psi": 0.0139,
     "status": "stable"
   },
   "n_alert": 0,
-  "n_watch": 1,
-  "max_psi": 0.1343,
-  "overall": "watch",
+  "n_watch": 0,
+  "max_psi": 0.0608,
+  "overall": "stable",
   "top_drifting": [
-    "sum_assured_inr",
-    "age",
     "bmi",
-    "sex",
-    "smoker"
+    "zone",
+    "age",
+    "occupation",
+    "sex"
   ]
 }
