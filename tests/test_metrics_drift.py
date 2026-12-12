@@ -2,7 +2,8 @@ import numpy as np
 import pandas as pd
 
 from lia.drift import drift_report, psi_categorical, psi_numeric
-from lia.metrics import breakeven_pd, ece, economics, net_value, reliability_bins, wilson_ci
+from lia.metrics import (breakeven_pd, ece, economics, net_value, quartile_labels,
+                       regression_segment_report, reliability_bins, segment_report, wilson_ci)
 
 
 def test_psi_stable_vs_shifted():
@@ -59,3 +60,35 @@ def test_wilson_ci_contains_true_rate_and_is_native_float():
     assert isinstance(lo, float) and isinstance(hi, float)
     assert lo < 0.80 < hi
     assert wilson_ci(0, 0) == (0.0, 0.0)
+
+
+def test_quartile_labels_splits_evenly_and_sorts_low_to_high():
+    s = pd.Series(np.arange(1, 401, dtype=float))   # 1..400, evenly splittable into quarters
+    labels = quartile_labels(s, 4)
+    assert len(labels) == 400
+    order = sorted(pd.unique(labels), key=lambda l: float(l.split("-")[0].replace(",", "")))
+    lows = [float(l.split("-")[0].replace(",", "")) for l in order]
+    assert lows == sorted(lows)   # labels sort ascending by their numeric lower bound, not alphabetically
+    assert len(pd.unique(labels)) == 4
+
+
+def test_segment_report_flags_a_bad_segment():
+    rng = np.random.default_rng(5)
+    n = 400
+    y = rng.integers(0, 2, n)
+    p = np.where(np.arange(n) < 200, np.where(y[:200] == 1, 0.9, 0.1), rng.uniform(0, 1, 200))  # first half: near-perfect; second half: noise
+    labels = np.array(["good"] * 200 + ["bad"] * 200, dtype=object)
+    out = {r["segment"]: r for r in segment_report(y, p, 0.5, labels)}
+    assert out["good"]["roc_auc"] > out["bad"]["roc_auc"]
+
+
+def test_regression_segment_report_reports_coverage_per_segment():
+    rng = np.random.default_rng(6)
+    n = 300
+    y = rng.uniform(10000, 50000, n)
+    p = y * rng.uniform(0.95, 1.05, n)
+    lo, hi = y * 0.7, y * 1.3     # deliberately wide -> near-100% coverage, every segment should show that
+    labels = quartile_labels(pd.Series(rng.uniform(18, 65, n)))
+    out = regression_segment_report(y, p, lo, hi, labels)
+    assert len(out) >= 2
+    assert all(r["interval_coverage"] > 0.9 for r in out)

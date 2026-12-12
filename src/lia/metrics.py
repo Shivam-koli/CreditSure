@@ -1,7 +1,7 @@
 """Metrics for the loan decision: ROC-AUC, PR-AUC, MCC, calibration (Brier/ECE) and the money-based approval rule."""
 import numpy as np
 import pandas as pd
-from sklearn.metrics import average_precision_score, brier_score_loss, matthews_corrcoef, roc_auc_score
+from sklearn.metrics import average_precision_score, brier_score_loss, matthews_corrcoef, r2_score, roc_auc_score
 
 from . import config
 
@@ -88,6 +88,65 @@ def wilson_ci(k: int, n: int, z: float = 1.96) -> tuple[float, float]:
     center = (phat + z ** 2 / (2 * n)) / denom
     half = (z * np.sqrt(phat * (1 - phat) / n + z ** 2 / (4 * n ** 2))) / denom
     return (float(max(0.0, center - half)), float(min(1.0, center + half)))
+
+
+def quartile_labels(series: pd.Series, n: int = 4) -> np.ndarray:
+    """Quantile-bin a numeric column into n human-readable range labels (e.g. '32,000-48,000'),
+    positionally aligned with the input series - the grouping key behind every segment report below."""
+    s = pd.to_numeric(series, errors="coerce")
+    cats = pd.qcut(s, min(n, s.nunique()), duplicates="drop")
+    return np.array([f"{iv.left:,.0f}-{iv.right:,.0f}" if pd.notna(iv) else None for iv in cats], dtype=object)
+
+
+def _segment_sort_key(label: str):
+    """Sort '15,041-55,427' style range labels by their numeric lower bound, not alphabetically
+    (plain string sort would put '124,...' before '15,...')."""
+    try:
+        return float(str(label).split("-")[0].replace(",", ""))
+    except ValueError:
+        return label
+
+
+def segment_report(y, p, thr: float, group_labels, econ: pd.DataFrame | None = None, min_n: int = 20) -> list[dict]:
+    """Classification performance (ROC-AUC, MCC, approval rate, business value) computed separately
+    within each segment. A model can look fine overall and still be quietly worse for one income
+    band or loan-size band - this is how that gets caught instead of averaged away."""
+    y = np.asarray(y)
+    group_labels = np.asarray(group_labels, dtype=object)
+    out = []
+    for g in sorted({x for x in group_labels if x is not None}, key=_segment_sort_key):
+        m = group_labels == g
+        if m.sum() < min_n:
+            continue
+        yg, pg = y[m], np.asarray(p)[m]
+        row = {"segment": str(g), "n": int(m.sum()), "default_rate": round(float(yg.mean()), 4),
+              "approval_rate": round(float((pg < thr).mean()), 4)}
+        two_classes = len(np.unique(yg)) > 1
+        row["roc_auc"] = round(float(roc_auc_score(yg, pg)), 4) if two_classes else None
+        row["mcc"] = round(float(matthews_corrcoef(yg, pg >= thr)), 4) if two_classes else None
+        if econ is not None:
+            row["value_rs_cr"] = round(net_value(yg, pg < thr, econ[m]) / 1e7, 3)
+        out.append(row)
+    return out
+
+
+def regression_segment_report(y, p, lo, hi, group_labels, min_n: int = 20) -> list[dict]:
+    """RMSE, R2 and interval coverage computed separately within each segment - the regression
+    analogue of segment_report, so an interval that's well-calibrated overall can still be checked
+    for whether it quietly over- or under-covers one age band or BMI band."""
+    y, p, lo, hi = np.asarray(y, float), np.asarray(p, float), np.asarray(lo, float), np.asarray(hi, float)
+    group_labels = np.asarray(group_labels, dtype=object)
+    out = []
+    for g in sorted({x for x in group_labels if x is not None}, key=_segment_sort_key):
+        m = group_labels == g
+        if m.sum() < min_n:
+            continue
+        yg, pg = y[m], p[m]
+        out.append({"segment": str(g), "n": int(m.sum()),
+                    "rmse": round(float(np.sqrt(np.mean((yg - pg) ** 2))), 0),
+                    "r2": round(float(r2_score(yg, pg)), 3) if m.sum() > 1 else None,
+                    "interval_coverage": round(float(((yg >= lo[m]) & (yg <= hi[m])).mean()), 4)})
+    return out
 
 
 def evaluate(y, p, econ, global_thr: float | None = None) -> dict:

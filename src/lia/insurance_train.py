@@ -23,7 +23,7 @@ from xgboost import XGBRegressor  # noqa: E402
 from . import config, registry, tracking  # noqa: E402
 from .etl import load_clean  # noqa: E402
 from .features import INS_CAT, INS_FEATURES, INS_NUM, build_insurance_features, time_split  # noqa: E402
-from .metrics import wilson_ci  # noqa: E402
+from .metrics import quartile_labels, regression_segment_report, wilson_ci  # noqa: E402
 from .modeling import Explainer, PremiumModel, make_pipeline  # noqa: E402
 
 warnings.filterwarnings("ignore")
@@ -126,8 +126,6 @@ def train_insurance(fast: bool = False, train_end=config.TRAIN_END, val_end=conf
     width = float(np.median((hi - lo) / model.predict(Xte)))
     cover_by = {g: float(((yte.values[m] >= lo[m]) & (yte.values[m] <= hi[m])).mean())
                 for g in ("Yes", "No") for m in [(Xte["smoker"] == g).values] if m.sum()}
-    print(f"[insurance] champion {champ} (baseline {base}) | 80% interval coverage on test {cover:.1%} " +
-          f"(95% CI {cover_ci[0]:.1%}-{cover_ci[1]:.1%}; by smoker: {cover_by}), median relative width {width:.0%}")
 
     # ---- is 80% coverage actually calibrated, or just sampling noise? Wilson CI around the empirical rate ----
     in_range = (yte.values >= lo) & (yte.values <= hi)
@@ -142,6 +140,15 @@ def train_insurance(fast: bool = False, train_end=config.TRAIN_END, val_end=conf
         m = dec == d
         cover_by_decile.append({"decile": int(d) + 1, "pred_mid": round(float(np.median(pred_te[m])), 0),
                                 "coverage": float(in_range[m].mean()), "n": int(m.sum())})
+
+    # ---- segment-level: does the interval quietly over- or under-cover one age band or BMI band ----
+    segments = {
+        "by_age": regression_segment_report(yte.values, pred_te, lo, hi, quartile_labels(Xte["age"])),
+        "by_bmi": regression_segment_report(yte.values, pred_te, lo, hi, quartile_labels(Xte["bmi"])),
+    }
+
+    print(f"[insurance] champion {champ} (baseline {base}) | 80% interval coverage on test {cover:.1%} " +
+          f"(95% CI {cover_ci[0]:.1%}-{cover_ci[1]:.1%}; by smoker: {cover_by}), median relative width {width:.0%}")
 
     m_champ = comp[comp["model"] == champ].iloc[0]
     m_base = comp[comp["model"] == base].iloc[0]
@@ -159,6 +166,7 @@ def train_insurance(fast: bool = False, train_end=config.TRAIN_END, val_end=conf
                              "interval_coverage_by_decile": cover_by_decile},
                     "val": {"rmse": m_champ["val_rmse"], "r2": m_champ["val_r2"]}},
         "feature_importance": {k: float(v) for k, v in importance.head(12).items()},
+        "segments": segments,
     }
     if save:
         config.FIGURES.mkdir(parents=True, exist_ok=True)

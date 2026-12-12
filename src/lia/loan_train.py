@@ -24,7 +24,8 @@ from xgboost import XGBClassifier  # noqa: E402
 from . import config, registry, tracking  # noqa: E402
 from .etl import load_clean  # noqa: E402
 from .features import LOAN_CAT, LOAN_FEATURES, LOAN_NUM, build_loan_features, time_split  # noqa: E402
-from .metrics import GRID, best_global_threshold, breakeven_pd, economics, evaluate, net_value, reliability_bins  # noqa: E402
+from .metrics import (GRID, best_global_threshold, breakeven_pd, economics, evaluate,  # noqa: E402
+                     net_value, quartile_labels, reliability_bins, segment_report)
 from .modeling import Explainer, PlattCalibrator, ScoreModel, make_pipeline  # noqa: E402
 
 warnings.filterwarnings("ignore")
@@ -141,6 +142,15 @@ def train_loan(fast: bool = False, train_end=config.TRAIN_END, val_end=config.VA
     calibration = {"set": "test" if len(te) else "validation", "ece": row["test_ece"] if len(te) else row["val_ece"],
                   "brier": row["test_brier"] if len(te) else row["val_brier"], "bins": reliability_bins(cal_y, cal_p)}
 
+    # ---- segment-level evaluation: a model can look fine overall and be quietly worse for one
+    # income band or loan-size band - check that directly instead of only reporting one number ----
+    eval_df, eval_econ = (te, econ_te) if len(te) else (va, econ_va)
+    segments = {
+        "by_income": segment_report(cal_y, cal_p, ch["thr"], quartile_labels(eval_df["monthly_income_inr"]), eval_econ),
+        "by_loan_amount": segment_report(cal_y, cal_p, ch["thr"], quartile_labels(eval_df["loan_amount_inr"]), eval_econ),
+        "by_age": segment_report(cal_y, cal_p, ch["thr"], quartile_labels(eval_df["age"]), eval_econ),
+    }
+
     meta = {
         "name": champ_name, "rule": rule, "threshold": ch["thr"], "recovery_ratio": rr, "best_params": best_params,
         "cv_auc_tuned": cv_auc, "features": LOAN_FEATURES, "num": LOAN_NUM, "cat": LOAN_CAT,
@@ -156,6 +166,7 @@ def train_loan(fast: bool = False, train_end=config.TRAIN_END, val_end=config.VA
         "assumptions": {"cost_of_funds_pct": config.COST_OF_FUNDS_PCT, "margin_life_factor": config.MARGIN_LIFE_FACTOR,
                         "ead_factor": config.EAD_FACTOR},
         "calibration": calibration,
+        "segments": segments,
     }
     if save:
         config.REPORTS.mkdir(parents=True, exist_ok=True)

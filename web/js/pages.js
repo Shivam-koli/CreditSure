@@ -445,6 +445,23 @@ async function renderLab() {
       <tbody>${Object.entries(imeta.metrics.test.interval_coverage_by_smoker || {}).map(([k, v]) => `<tr><td>${esc(k)}</td><td>${pct(v)}</td></tr>`).join("")}</tbody></table>
       <div class="small" style="margin-top:10px">80% coverage means: of all held-out policies, the real premium fell inside the quoted range 80% of the time - the range is honest, not just narrow.</div></div>
   </div>
+  <div style="height:18px"></div><div class="card">
+    ${cardTitle("Segment performance", "Same metrics, split by segment - catches a model that looks fine overall but is quietly worse for one band")}
+    <div class="small" style="margin:10px 0 4px">Loan eligibility (test set, at the chosen threshold)</div>
+    <div class="grid grid-3">
+      ${[["by_income", "Income band (Rs)"], ["by_loan_amount", "Loan amount band (Rs)"], ["by_age", "Age band"]].map(([key, label]) => `
+      <div><div class="small" style="margin-bottom:6px">${label}</div>
+        <table class="data-table"><thead><tr><th>Segment</th><th>n</th><th>AUC</th><th>MCC</th></tr></thead>
+        <tbody>${(meta.segments && meta.segments[key] || []).map((r) => `<tr><td>${esc(r.segment)}</td><td>${r.n}</td><td>${r.roc_auc ?? "-"}</td><td>${r.mcc ?? "-"}</td></tr>`).join("")}</tbody></table></div>`).join("")}
+    </div>
+    <div class="small" style="margin:16px 0 4px">Insurance pricing (test set)</div>
+    <div class="grid grid-2">
+      ${[["by_age", "Age band"], ["by_bmi", "BMI band"]].map(([key, label]) => `
+      <div><div class="small" style="margin-bottom:6px">${label}</div>
+        <table class="data-table"><thead><tr><th>Segment</th><th>n</th><th>RMSE (Rs)</th><th>R2</th><th>Interval coverage</th></tr></thead>
+        <tbody>${(imeta.segments && imeta.segments[key] || []).map((r) => `<tr><td>${esc(r.segment)}</td><td>${r.n}</td><td>${r.rmse.toLocaleString()}</td><td>${r.r2 ?? "-"}</td><td>${pct(r.interval_coverage)}</td></tr>`).join("")}</tbody></table></div>`).join("")}
+    </div>
+  </div>
   <div style="height:18px"></div><div class="grid grid-3">
     <div class="card">${cardTitle("Insurance · test RMSE (Rs.)", "Lower is better · XGBoost vs linear baselines")}<div style="height:260px"><canvas id="insRmseChart"></canvas></div></div>
     <div class="card">${cardTitle("Top loan drivers", "Mean |SHAP|, champion model")}<div style="height:260px"><canvas id="loanFiChart"></canvas></div></div>
