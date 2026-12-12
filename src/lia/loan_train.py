@@ -24,7 +24,7 @@ from xgboost import XGBClassifier  # noqa: E402
 from . import config, registry, tracking  # noqa: E402
 from .etl import load_clean  # noqa: E402
 from .features import LOAN_CAT, LOAN_FEATURES, LOAN_NUM, build_loan_features, time_split  # noqa: E402
-from .metrics import GRID, best_global_threshold, breakeven_pd, economics, evaluate, net_value  # noqa: E402
+from .metrics import GRID, best_global_threshold, breakeven_pd, economics, evaluate, net_value, reliability_bins  # noqa: E402
 from .modeling import Explainer, PlattCalibrator, ScoreModel, make_pipeline  # noqa: E402
 
 warnings.filterwarnings("ignore")
@@ -136,19 +136,26 @@ def train_loan(fast: bool = False, train_end=config.TRAIN_END, val_end=config.VA
     sample = (te if len(te) else va)[LOAN_FEATURES].sample(min(1500, len(te) if len(te) else len(va)), random_state=config.SEED)
     importance = expl.contributions(sample).abs().mean().sort_values(ascending=False)
 
+    # ---- calibration: is the champion's probability itself trustworthy, not just its ranking ----
+    cal_y, cal_p = (te["default_flag"].astype(int).values, ch["ptc"]) if len(te) else (yva.values, ch["pvc"])
+    calibration = {"set": "test" if len(te) else "validation", "ece": row["test_ece"] if len(te) else row["val_ece"],
+                  "brier": row["test_brier"] if len(te) else row["val_brier"], "bins": reliability_bins(cal_y, cal_p)}
+
     meta = {
         "name": champ_name, "rule": rule, "threshold": ch["thr"], "recovery_ratio": rr, "best_params": best_params,
         "cv_auc_tuned": cv_auc, "features": LOAN_FEATURES, "num": LOAN_NUM, "cat": LOAN_CAT,
         "train_window": [str(tr["application_date"].min().date()), str(tr["application_date"].max().date())],
         "val_window": [str(va["application_date"].min().date()), str(va["application_date"].max().date())],
-        "metrics": {"val": {k: row[f"val_{k}"] for k in ("roc_auc", "pr_auc", "mcc_best", "brier")},
+        "metrics": {"val": {k: row[f"val_{k}"] for k in ("roc_auc", "pr_auc", "mcc_best", "brier", "ece")},
                     "test": {k: row.get(f"test_{k}") for k in ("roc_auc", "pr_auc", "mcc_best", "mcc_at_global_threshold",
+                                                              "brier", "ece",
                                                               "value_global_threshold", "value_breakeven_rule",
                                                               "value_approve_all", "approval_rate_global")}},
         "feature_importance": {k: float(v) for k, v in importance.head(15).items()},
         "rate_by_purpose": {k: float(v) for k, v in tr.groupby("loan_purpose")["interest_rate_pct"].median().items()},
         "assumptions": {"cost_of_funds_pct": config.COST_OF_FUNDS_PCT, "margin_life_factor": config.MARGIN_LIFE_FACTOR,
                         "ead_factor": config.EAD_FACTOR},
+        "calibration": calibration,
     }
     if save:
         config.REPORTS.mkdir(parents=True, exist_ok=True)
@@ -157,7 +164,7 @@ def train_loan(fast: bool = False, train_end=config.TRAIN_END, val_end=config.VA
         (config.REPORTS / "loan_model_comparison.json").write_text(json.dumps(comp.to_dict("records"), indent=2, default=float))
         config.MODELS.mkdir(parents=True, exist_ok=True)
         ref = tr[LOAN_FEATURES].sample(min(6000, len(tr)), random_state=config.SEED)
-        _plots(comp, store, champ_name, yva, econ_va, te, econ_te, importance, ch["thr"], rule)
+        _plots(comp, store, champ_name, yva, econ_va, te, econ_te, importance, ch["thr"], rule, calibration["bins"])
         meta = registry.save_champion("loan", model, meta, event)
         ref.to_parquet(config.MODELS / "loan_reference.parquet")
         with tracking.run(f"champion-{champ_name}", tags={"role": "champion", "event": event,
@@ -170,7 +177,7 @@ def train_loan(fast: bool = False, train_end=config.TRAIN_END, val_end=config.VA
     return {"comparison": comp, "meta": meta, "model": model, "reference": reference, "val": va, "econ_val": econ_va}
 
 
-def _plots(comp, store, champ, yva, econ_va, te, econ_te, importance, thr, rule):
+def _plots(comp, store, champ, yva, econ_va, te, econ_te, importance, thr, rule, cal_bins):
     FIG = config.FIGURES
     plt.rcParams.update({"figure.facecolor": "#051F20", "axes.facecolor": "#051F20", "axes.edgecolor": "#235347",
                          "text.color": "#DAF1DE", "axes.labelcolor": "#DAF1DE", "xtick.color": "#9DBFA8",
@@ -203,6 +210,17 @@ def _plots(comp, store, champ, yva, econ_va, te, econ_te, importance, thr, rule)
     ax.barh(imp.index, imp.values, color="#8EB69B")
     ax.set(xlabel="mean |SHAP| (log-odds of default)", title=f"Global drivers - {champ}"); ax.grid(alpha=.3, axis="x")
     fig.tight_layout(); fig.savefig(FIG / "loan_shap_importance.png", dpi=140); plt.close(fig)
+
+    fig, ax = plt.subplots(figsize=(5.8, 5))
+    mids = [b["bin_mid"] for b in cal_bins]
+    ax.plot([0, 1], [0, 1], "--", color="#235347", label="perfectly calibrated")
+    ax.plot(mids, [b["observed"] for b in cal_bins], "o-", color="#8EB69B", label=champ)
+    sizes = [max(8, b["n"] / 20) for b in cal_bins]
+    ax.scatter(mids, [b["observed"] for b in cal_bins], s=sizes, color="#8EB69B", alpha=.5, zorder=3)
+    ax.set(xlabel="mean predicted probability of default (bin)", ylabel="observed default rate (bin)",
+          xlim=(0, 1), ylim=(0, 1), title="Reliability - is the probability itself trustworthy?")
+    ax.legend(fontsize=8, facecolor="#051F20", edgecolor="#235347"); ax.grid(alpha=.3)
+    fig.tight_layout(); fig.savefig(FIG / "loan_reliability.png", dpi=140); plt.close(fig)
 
 
 if __name__ == "__main__":

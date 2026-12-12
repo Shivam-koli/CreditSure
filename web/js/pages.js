@@ -426,6 +426,23 @@ async function renderLab() {
       <td>${esc(r.model)}</td><td>${r.val_roc_auc.toFixed(3)}</td><td>${r.val_mcc_best.toFixed(3)}</td>
       <td>${r.test_roc_auc.toFixed(3)}</td><td>${r.test_mcc_at_global_threshold.toFixed(3)}</td>
       <td>${(r.test_value_breakeven_rule / 1e7).toFixed(2)}</td><td>${r.fit_seconds > 0 ? r.fit_seconds.toFixed(1) : "in search"}</td></tr>`).join("")}</tbody></table></div></div>
+  <div style="height:18px"></div><div class="grid grid-2">
+    <div class="card">${cardTitle("Calibration · loan probability", meta.calibration ? `Is the predicted probability itself trustworthy? (${meta.calibration.set} set)` : "")}
+      ${meta.calibration ? kpiRow([
+        ["ECE", meta.calibration.ece.toFixed(3), "lower is better · 0 = perfect"],
+        ["Brier score", meta.calibration.brier.toFixed(3), "lower is better"],
+      ], 2) : ""}
+      <div style="height:260px;margin-top:10px"><canvas id="calibChart"></canvas></div></div>
+    <div class="card">${cardTitle("Calibration · insurance interval", "Does the 80% error range actually cover the real premium 80% of the time?")}
+      ${kpiRow([
+        ["Coverage (test)", pct(imeta.metrics.test.interval_coverage_80), "target 80%"],
+        ["Median width", pct(imeta.metrics.test.interval_median_rel_width), "relative to the point prediction"],
+      ], 2)}
+      <div class="small" style="margin-top:12px">By group (Mondrian conformal, calibrated separately):</div>
+      <table class="data-table" style="margin-top:6px"><thead><tr><th>Smoker</th><th>Coverage</th></tr></thead>
+      <tbody>${Object.entries(imeta.metrics.test.interval_coverage_by_smoker || {}).map(([k, v]) => `<tr><td>${esc(k)}</td><td>${pct(v)}</td></tr>`).join("")}</tbody></table>
+      <div class="small" style="margin-top:10px">80% coverage means: of all held-out policies, the real premium fell inside the quoted range 80% of the time - the range is honest, not just narrow.</div></div>
+  </div>
   <div style="height:18px"></div><div class="grid grid-3">
     <div class="card">${cardTitle("Insurance · test RMSE (Rs.)", "Lower is better · XGBoost vs linear baselines")}<div style="height:260px"><canvas id="insRmseChart"></canvas></div></div>
     <div class="card">${cardTitle("Top loan drivers", "Mean |SHAP|, champion model")}<div style="height:260px"><canvas id="loanFiChart"></canvas></div></div>
@@ -447,6 +464,17 @@ async function renderLab() {
   barHChart("loanFiChart", loanFi.map(([k]) => k.replace(/_/g, " ")), loanFi.map(([, v]) => v), null, (v) => v.toFixed(2));
   const insFi = Object.entries(imeta.feature_importance).slice(0, 8).reverse();
   barHChart("insFiChart", insFi.map(([k]) => k.replace(/_/g, " ")), insFi.map(([, v]) => v), null, (v) => v.toFixed(2));
+
+  if (meta.calibration) {
+    const bins = meta.calibration.bins;
+    const labels = bins.map((b) => b.bin_mid.toFixed(2));
+    lineChart("calibChart", labels, [
+      { label: "perfectly calibrated", data: bins.map((b) => b.bin_mid), borderColor: cssVar("--muted"), borderDash: [5, 4], borderWidth: 1.5, pointRadius: 0 },
+      { label: "observed default rate", data: bins.map((b) => b.observed), borderColor: cssVar("--accent"), backgroundColor: cssVar("--accent") + "26",
+        borderWidth: 2.2, pointRadius: bins.map((b) => Math.max(2, Math.min(9, b.n / 30))), tension: .15, fill: false },
+    ], { height: 260, scales: { x: { title: { display: true, text: "predicted probability (bin)", color: cssVar("--muted") } },
+                              y: { min: 0, max: 1, title: { display: true, text: "observed rate", color: cssVar("--muted") } } } });
+  }
 }
 
 /* ======================================================================================= MONITORING */

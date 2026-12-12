@@ -2,7 +2,7 @@ import numpy as np
 import pandas as pd
 
 from lia.drift import drift_report, psi_categorical, psi_numeric
-from lia.metrics import breakeven_pd, economics, net_value
+from lia.metrics import breakeven_pd, ece, economics, net_value, reliability_bins
 
 
 def test_psi_stable_vs_shifted():
@@ -28,3 +28,27 @@ def test_money_rule_matches_breakeven():
     # at exactly the break-even PD the expected value of approving is zero
     assert abs((1 - be) * e["margin"].iloc[0] - be * e["loss"].iloc[0]) < 1e-6
     assert net_value([0], [True], e) > 0 and net_value([1], [True], e) < 0 and net_value([1], [False], e) == 0
+
+
+def test_ece_zero_when_perfectly_calibrated():
+    rng = np.random.default_rng(2)
+    p = rng.uniform(0, 1, 20000)
+    y = (rng.uniform(0, 1, 20000) < p).astype(int)  # outcome drawn exactly from the stated probability
+    assert ece(y, p) < 0.02
+
+
+def test_ece_high_when_overconfident():
+    rng = np.random.default_rng(3)
+    y = rng.integers(0, 2, 5000)
+    p_bad = np.where(y == 1, 0.95, 0.05)          # claims near-certainty but is wrong half the time
+    y_noisy = rng.integers(0, 2, 5000)
+    assert ece(y_noisy, p_bad) > 0.3
+
+
+def test_reliability_bins_cover_sample_and_sum_to_n():
+    rng = np.random.default_rng(4)
+    p = rng.uniform(0, 1, 500)
+    y = (rng.uniform(0, 1, 500) < p).astype(int)
+    bins = reliability_bins(y, p, n_bins=10)
+    assert sum(b["n"] for b in bins) == 500
+    assert all(0 <= b["predicted"] <= 1 and 0 <= b["observed"] <= 1 for b in bins)

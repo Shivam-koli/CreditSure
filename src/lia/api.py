@@ -364,7 +364,7 @@ def monitor_drift_trend(kind: Literal["loan", "insurance"]):
 def monitor_meta(kind: Literal["loan", "insurance"]):
     m = STATE[kind]["meta"]
     return {k: m.get(k) for k in ("name", "version", "rule", "threshold", "train_window", "metrics",
-                                  "feature_importance", "best_params", "assumptions", "baseline")}
+                                  "feature_importance", "best_params", "assumptions", "baseline", "calibration")}
 
 
 # ------------------------------------------------------------------ frontend (static HTML/CSS/JS)
