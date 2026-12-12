@@ -1,4 +1,4 @@
-# CreditSure – Automated Loan and Insurance Risk Intelligence System
+# CreditSure – End to End Loan and Insurance Risk Intelligence System
 
 ### Loan Eligibility Prediction and Insurance Pricing Forecast using Gradient Boosting and XGBoost on GCP with MySQL
 
