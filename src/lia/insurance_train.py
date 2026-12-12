@@ -23,6 +23,7 @@ from xgboost import XGBRegressor  # noqa: E402
 from . import config, registry, tracking  # noqa: E402
 from .etl import load_clean  # noqa: E402
 from .features import INS_CAT, INS_FEATURES, INS_NUM, build_insurance_features, time_split  # noqa: E402
+from .metrics import wilson_ci  # noqa: E402
 from .modeling import Explainer, PremiumModel, make_pipeline  # noqa: E402
 
 warnings.filterwarnings("ignore")
@@ -125,7 +126,22 @@ def train_insurance(fast: bool = False, train_end=config.TRAIN_END, val_end=conf
     width = float(np.median((hi - lo) / model.predict(Xte)))
     cover_by = {g: float(((yte.values[m] >= lo[m]) & (yte.values[m] <= hi[m])).mean())
                 for g in ("Yes", "No") for m in [(Xte["smoker"] == g).values] if m.sum()}
-    print(f"[insurance] champion {champ} (baseline {base}) | 80% interval coverage on test {cover:.1%} (by smoker: {cover_by}), median relative width {width:.0%}")
+    print(f"[insurance] champion {champ} (baseline {base}) | 80% interval coverage on test {cover:.1%} " +
+          f"(95% CI {cover_ci[0]:.1%}-{cover_ci[1]:.1%}; by smoker: {cover_by}), median relative width {width:.0%}")
+
+    # ---- is 80% coverage actually calibrated, or just sampling noise? Wilson CI around the empirical rate ----
+    in_range = (yte.values >= lo) & (yte.values <= hi)
+    cover_ci = wilson_ci(int(in_range.sum()), len(in_range))
+
+    # ---- coverage by predicted-premium decile - the regression analogue of the loan reliability diagram:
+    # a conformal interval can hit 80% overall while badly under- or over-covering one price band ----
+    pred_te = model.predict(Xte)                                # positional array, same row order as in_range
+    dec = pd.qcut(pred_te, min(10, pd.Series(pred_te).nunique()), labels=False, duplicates="drop")
+    cover_by_decile = []
+    for d in sorted(pd.unique(dec[~pd.isna(dec)])):
+        m = dec == d
+        cover_by_decile.append({"decile": int(d) + 1, "pred_mid": round(float(np.median(pred_te[m])), 0),
+                                "coverage": float(in_range[m].mean()), "n": int(m.sum())})
 
     m_champ = comp[comp["model"] == champ].iloc[0]
     m_base = comp[comp["model"] == base].iloc[0]
@@ -139,7 +155,8 @@ def train_insurance(fast: bool = False, train_end=config.TRAIN_END, val_end=conf
                              "baseline_rmse": m_base["test_rmse"], "baseline_r2": m_base["test_r2"],
                              "rmse_improvement_vs_linear": 1 - m_champ["test_rmse"] / m_base["test_rmse"],
                              "interval_coverage_80": cover, "interval_median_rel_width": width,
-                             "interval_coverage_by_smoker": cover_by},
+                             "interval_coverage_by_smoker": cover_by, "interval_coverage_80_ci": list(cover_ci),
+                             "interval_coverage_by_decile": cover_by_decile},
                     "val": {"rmse": m_champ["val_rmse"], "r2": m_champ["val_r2"]}},
         "feature_importance": {k: float(v) for k, v in importance.head(12).items()},
     }

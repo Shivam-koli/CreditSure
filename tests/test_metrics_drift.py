@@ -2,7 +2,7 @@ import numpy as np
 import pandas as pd
 
 from lia.drift import drift_report, psi_categorical, psi_numeric
-from lia.metrics import breakeven_pd, ece, economics, net_value, reliability_bins
+from lia.metrics import breakeven_pd, ece, economics, net_value, reliability_bins, wilson_ci
 
 
 def test_psi_stable_vs_shifted():
@@ -52,3 +52,10 @@ def test_reliability_bins_cover_sample_and_sum_to_n():
     bins = reliability_bins(y, p, n_bins=10)
     assert sum(b["n"] for b in bins) == 500
     assert all(0 <= b["predicted"] <= 1 and 0 <= b["observed"] <= 1 for b in bins)
+
+
+def test_wilson_ci_contains_true_rate_and_is_native_float():
+    lo, hi = wilson_ci(400, 500)   # 80% observed on n=500
+    assert isinstance(lo, float) and isinstance(hi, float)
+    assert lo < 0.80 < hi
+    assert wilson_ci(0, 0) == (0.0, 0.0)

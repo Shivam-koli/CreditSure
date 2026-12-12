@@ -434,10 +434,12 @@ async function renderLab() {
       ], 2) : ""}
       <div style="height:260px;margin-top:10px"><canvas id="calibChart"></canvas></div></div>
     <div class="card">${cardTitle("Calibration · insurance interval", "Does the 80% error range actually cover the real premium 80% of the time?")}
-      ${kpiRow([
-        ["Coverage (test)", pct(imeta.metrics.test.interval_coverage_80), "target 80%"],
+      ${(() => { const ci = imeta.metrics.test.interval_coverage_80_ci; return kpiRow([
+        ["Coverage (test)", pct(imeta.metrics.test.interval_coverage_80), ci ? `95% CI ${pct(ci[0])}–${pct(ci[1])} · target 80%` : "target 80%"],
         ["Median width", pct(imeta.metrics.test.interval_median_rel_width), "relative to the point prediction"],
-      ], 2)}
+      ], 2); })()}
+      ${imeta.metrics.test.interval_coverage_by_decile ? `<div class="small" style="margin-top:12px">Coverage by predicted-premium decile - a single overall number can hide a band that's badly off:</div>
+      <div style="height:180px;margin-top:8px"><canvas id="insCovChart"></canvas></div>` : ""}
       <div class="small" style="margin-top:12px">By group (Mondrian conformal, calibrated separately):</div>
       <table class="data-table" style="margin-top:6px"><thead><tr><th>Smoker</th><th>Coverage</th></tr></thead>
       <tbody>${Object.entries(imeta.metrics.test.interval_coverage_by_smoker || {}).map(([k, v]) => `<tr><td>${esc(k)}</td><td>${pct(v)}</td></tr>`).join("")}</tbody></table>
@@ -474,6 +476,14 @@ async function renderLab() {
         borderWidth: 2.2, pointRadius: bins.map((b) => Math.max(2, Math.min(9, b.n / 30))), tension: .15, fill: false },
     ], { height: 260, scales: { x: { title: { display: true, text: "predicted probability (bin)", color: cssVar("--muted") } },
                               y: { min: 0, max: 1, title: { display: true, text: "observed rate", color: cssVar("--muted") } } } });
+  }
+  const idec = imeta.metrics.test.interval_coverage_by_decile;
+  if (idec) {
+    lineChart("insCovChart", idec.map((d) => "Rs" + Math.round(d.pred_mid / 1000) + "k"), [
+      { label: "target 80%", data: idec.map(() => 0.8), borderColor: cssVar("--muted"), borderDash: [5, 4], borderWidth: 1.5, pointRadius: 0 },
+      { label: "actual coverage", data: idec.map((d) => d.coverage), borderColor: cssVar("--accent2"), backgroundColor: cssVar("--accent2") + "26",
+        borderWidth: 2.2, pointRadius: idec.map((d) => Math.max(2, Math.min(8, d.n / 15))), tension: .15, fill: false },
+    ], { height: 180, scales: { x: { ticks: { maxRotation: 0, font: { size: 9 } } }, y: { min: 0, max: 1 } } });
   }
 }
 

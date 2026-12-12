@@ -76,6 +76,20 @@ def reliability_bins(y, p, n_bins: int = 10) -> list[dict]:
     return out
 
 
+def wilson_ci(k: int, n: int, z: float = 1.96) -> tuple[float, float]:
+    """Wilson score interval for a binomial proportion k/n (default 95% confidence). A single
+    empirical coverage number (e.g. 80.3%) can't say whether an interval is really calibrated
+    or whether that's just sampling noise on a finite test set - this gives the range the true
+    coverage plausibly sits in, so a nominal 80% target can be checked against it properly."""
+    if n == 0:
+        return (0.0, 0.0)
+    phat = k / n
+    denom = 1 + z ** 2 / n
+    center = (phat + z ** 2 / (2 * n)) / denom
+    half = (z * np.sqrt(phat * (1 - phat) / n + z ** 2 / (4 * n ** 2))) / denom
+    return (float(max(0.0, center - half)), float(min(1.0, center + half)))
+
+
 def evaluate(y, p, econ, global_thr: float | None = None) -> dict:
     y = np.asarray(y)
     mcc, mcc_thr = best_mcc(y, p)
