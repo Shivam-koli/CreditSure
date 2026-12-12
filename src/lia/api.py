@@ -360,6 +360,59 @@ def monitor_drift_trend(kind: Literal["loan", "insurance"]):
     return out
 
 
+@app.get("/monitor/performance-trend/{kind}")
+def monitor_performance_trend(kind: Literal["loan", "insurance"]):
+    """Real-label monitoring: the deployed champion's performance against actual outcomes, month by
+    month - the complement to the data-drift trend above (that one watches the inputs; this one
+    watches whether the model's own calls are still holding up once the truth is known)."""
+    from sklearn.metrics import matthews_corrcoef, r2_score, roc_auc_score
+
+    from .etl import load_clean
+
+    key = (kind, STATE[kind]["meta"]["version"])
+    cache = STATE.setdefault("perf_trend", {})
+    if key in cache:
+        return cache[key]
+    meta, model = STATE[kind]["meta"], STATE[kind]["model"]
+    trained_through = meta["train_window"][1] if meta.get("train_window") else None
+    rows = []
+    if kind == "loan":
+        df = build_loan_features(load_clean("loan"))
+        df["month"] = df["application_date"].dt.to_period("M").astype(str)
+        thr = meta["threshold"]
+        for m, g in df.groupby("month"):
+            rec = {"month": m, "n": int(len(g))}
+            lab = g[g["default_flag"].notna()]
+            rec["matured"] = int(len(lab))
+            if len(lab) >= 30:
+                y = lab["default_flag"].astype(int).values
+                p = model.predict_proba(lab)
+                rec["auc"] = round(float(roc_auc_score(y, p)), 4) if len(set(y)) > 1 else None
+                rec["mcc"] = round(float(matthews_corrcoef(y, p >= thr)), 4)
+                rec["observed_default_rate"] = round(float(y.mean()), 4)
+            rows.append(rec)
+        out = {"metric": "auc", "metric_label": "ROC-AUC", "secondary": "mcc", "secondary_label": "MCC @ deployed threshold",
+               "baseline": round(meta["metrics"]["test"]["roc_auc"], 4), "higher_is_better": True,
+               "trained_through": trained_through, "months": rows}
+    else:
+        df = build_insurance_features(load_clean("insurance"))
+        df = df[df["plan_type"] == "Health"]
+        df["month"] = df["application_date"].dt.to_period("M").astype(str)
+        for m, g in df.groupby("month"):
+            rec = {"month": m, "n": int(len(g))}
+            if len(g) >= 30:
+                y = g["annual_premium_inr"].values
+                p = model.predict(g)
+                rec["rmse"] = round(float(np.sqrt(np.mean((p - y) ** 2))), 0)
+                rec["r2"] = round(float(r2_score(y, p)), 4)
+            rows.append(rec)
+        out = {"metric": "rmse", "metric_label": "RMSE (Rs)", "secondary": "r2", "secondary_label": "R\u00b2",
+               "baseline": round(meta["metrics"]["test"]["rmse"], 0), "higher_is_better": False,
+               "trained_through": trained_through, "months": rows}
+    cache[key] = out
+    return out
+
+
 @app.get("/monitor/meta/{kind}")
 def monitor_meta(kind: Literal["loan", "insurance"]):
     m = STATE[kind]["meta"]

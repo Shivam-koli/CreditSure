@@ -505,6 +505,20 @@ async function renderLab() {
 }
 
 /* ======================================================================================= MONITORING */
+function eventLabel(h) {
+  const names = { challenger_evaluated: "Challenger evaluated", promoted: "Promoted", trained: "Trained",
+                  retrain_skipped: "Retrain skipped" };
+  return names[h.event] || h.event || "";
+}
+function comparisonLabel(h) {
+  if (h.champion && h.challenger) {
+    const c = h.champion, n = h.challenger;
+    const key = "auc" in c ? "auc" : "rmse" in c ? "rmse" : Object.keys(c)[0];
+    const fmt = (v) => (key === "rmse" ? "Rs" + Math.round(v).toLocaleString() : v.toFixed(3));
+    return `${fmt(c[key])} → ${fmt(n[key])} (${h.promoted ? "won, promoted" : "did not beat champion"})`;
+  }
+  return h.name || "";
+}
 async function renderMonitor(kind = "loan") {
   main().innerHTML = `<div class="seg-ctl" id="monKind" style="margin-bottom:14px">
     <button data-v="loan" class="${kind === "loan" ? "active" : ""}">Loan</button>
@@ -518,7 +532,8 @@ async function renderMonitor(kind = "loan") {
 async function renderMonBody(kind) {
   const body = document.getElementById("monBody");
   body.innerHTML = `<div class="loading">Loading…</div>`;
-  const [rep, trend, reg] = await Promise.all([apiCached(`/monitor/drift/${kind}`), apiCached(`/monitor/drift-trend/${kind}`), apiCached("/monitor/models")]);
+  const [rep, trend, reg, perf] = await Promise.all([apiCached(`/monitor/drift/${kind}`), apiCached(`/monitor/drift-trend/${kind}`),
+    apiCached("/monitor/models"), apiCached(`/monitor/performance-trend/${kind}`)]);
   if (rep.error || trend.error) { body.innerHTML = errorCard("No monitoring data yet. Run the drift job (python -m lia.drift)."); return; }
   const sd = rep.score_drift || {}, lr = rep.label_rate;
   let html = topbar("Monitoring", "Population Stability Index per feature and for the model score",
@@ -532,18 +547,36 @@ async function renderMonBody(kind) {
     ["Default rate", lr ? `${pct(lr.reference)} → ${pct(lr.current)}` : "-", lr ? "training vs recent" : ""],
   ], 4);
   html += `<div style="height:16px"></div><div class="card">${cardTitle("Drift by month", "PSI of each month against the training reference · the dashed lines are the watch and alert levels")}
-    <div style="height:340px"><canvas id="trendChart"></canvas></div></div>
-  <div style="height:18px"></div><div class="grid grid-2">
+    <div style="height:340px"><canvas id="trendChart"></canvas></div></div>`;
+
+  const perfOk = !perf.error && perf.months && perf.months.length;
+  let perfMonths = [];
+  if (perfOk) {
+    perfMonths = perf.months;
+    const withMetric = perfMonths.filter((m) => m[perf.metric] !== undefined && m[perf.metric] !== null);
+    const last = withMetric.length ? withMetric[withMetric.length - 1] : null;
+    const fmtPrimary = (v) => (perf.metric === "rmse" ? "Rs" + Math.round(v).toLocaleString() : v.toFixed(3));
+    html += `<div style="height:18px"></div><div class="card">${cardTitle("Real-label performance", "The deployed champion judged against actual outcomes, month by month (champion-challenger + real-label monitoring) · the dashed line is its performance at training time")}
+      ${kpiRow([
+        ["Latest matured month", last ? fmtPrimary(last[perf.metric]) : "-", last ? `${last.month} · ${perf.metric_label}` : "no matured month yet"],
+        [perf.secondary_label, last && last[perf.secondary] != null ? last[perf.secondary].toFixed(3) : "-", last ? last.month : ""],
+        ["At training (baseline)", fmtPrimary(perf.baseline), "held-out test set, at deploy time"],
+        ["Champion trained through", perf.trained_through || "-", ""],
+      ], 4)}
+      <div style="height:260px;margin-top:10px"><canvas id="perfTrendChart"></canvas></div></div>`;
+  }
+
+  html += `<div style="height:18px"></div><div class="grid grid-2">
     <div class="card">${cardTitle("Latest check, per feature", rep.time.slice(0, 16).replace("T", " ") + " UTC")}<div style="height:${Math.max(300, 20 * rep.features.length)}px"><canvas id="psiChart"></canvas></div></div>
-    <div class="card">${cardTitle("Model registry", "Every training, promotion and skipped retrain is logged")}
-      ${reg ? `<div style="max-height:420px;overflow:auto"><table class="data-table"><thead><tr><th>Time</th><th>Kind</th><th>Event</th><th>Name</th></tr></thead>
-      <tbody>${[...reg.history].reverse().slice(0, 14).map((h) => `<tr><td>${esc(h.time || "")}</td><td>${esc(h.kind || "")}</td><td>${esc(h.event || "")}</td><td>${esc(h.name || "")}</td></tr>`).join("")}</tbody></table></div>` : ""}
+    <div class="card">${cardTitle("Model registry", "Every training, challenger evaluation and promotion is logged")}
+      ${reg ? `<div style="max-height:420px;overflow:auto"><table class="data-table"><thead><tr><th>Time</th><th>Kind</th><th>Event</th><th>Comparison</th></tr></thead>
+      <tbody>${[...reg.history].reverse().slice(0, 14).map((h) => `<tr><td>${esc(h.time || "")}</td><td>${esc(h.kind || "")}</td><td>${esc(eventLabel(h))}</td><td>${esc(comparisonLabel(h))}</td></tr>`).join("")}</tbody></table></div>` : ""}
       <div class="small" style="margin-top:6px">Scheduler: drift check every 24 h · retrain check every 30 days · a challenger replaces the champion only if it wins
       on the latest labelled months. ${statusBadge(rep.overall)}</div></div>
   </div>`;
   body.innerHTML = html;
   document.getElementById("monRefresh").onclick = () => {
-    clearApiCache(`/monitor/drift/${kind}`); clearApiCache(`/monitor/drift-trend/${kind}`); clearApiCache("/monitor/models");
+    clearApiCache(`/monitor/drift/${kind}`); clearApiCache(`/monitor/drift-trend/${kind}`); clearApiCache("/monitor/models"); clearApiCache(`/monitor/performance-trend/${kind}`);
     renderMonBody(kind);
   };
 
@@ -552,6 +585,14 @@ async function renderMonBody(kind) {
   const datasets = trend.features.map((f, i) => ({ label: f.replace(/_/g, " "), data: months.map((m) => m[f]), borderColor: palette[i % palette.length], borderWidth: 1.6, pointRadius: 0, tension: .2 }));
   datasets.push({ label: "model score", data: months.map((m) => m.score), borderColor: cssVar("--text"), borderWidth: 3, pointRadius: 3, tension: .2 });
   lineChart("trendChart", months.map((m) => m.month), datasets, { height: 340 });
+
+  if (perfOk) {
+    lineChart("perfTrendChart", perfMonths.map((m) => m.month), [
+      { label: "at training", data: perfMonths.map(() => perf.baseline), borderColor: cssVar("--muted"), borderDash: [5, 4], borderWidth: 1.5, pointRadius: 0 },
+      { label: perf.metric_label, data: perfMonths.map((m) => (m[perf.metric] !== undefined ? m[perf.metric] : null)), borderColor: cssVar("--accent"),
+        backgroundColor: cssVar("--accent") + "26", borderWidth: 2.4, pointRadius: perfMonths.map((m) => (m[perf.metric] != null ? 3 : 0)), tension: .2, spanGaps: true },
+    ], { height: 260 });
+  }
 
   const feats = [...rep.features].sort((a, b) => a.psi - b.psi);
   barHChart("psiChart", feats.map((f) => f.feature.replace(/_/g, " ")), feats.map((f) => f.psi),

@@ -52,12 +52,11 @@ def retrain_loan(force: bool = False) -> dict:
     promote = auc_n >= auc_c - 0.003 and val_n >= val_c
     out.update(retrained=True, promoted=bool(promote), holdout=[str(hold_start.date()), str(last.date())],
                champion={"auc": auc_c, "value": val_c}, challenger={"auc": auc_n, "value": val_n})
+    registry.log_event("loan", "challenger_evaluated", out)  # audit trail either way: what was compared, and the verdict
     if promote:
         cm["train_window"] = [cm["train_window"][0], str(hold_start.date())]
         registry.save_champion("loan", chall, cm, event="promoted")
         res["reference"].to_parquet(config.MODELS / "loan_reference.parquet")
-    else:
-        registry.log_event("loan", "challenger_rejected", out)
     return out
 
 
@@ -84,13 +83,12 @@ def retrain_insurance(force: bool = False) -> dict:
     promote = rmse_n < 0.98 * rmse_c
     out.update(retrained=True, promoted=bool(promote), holdout=[str(hold_start.date()), str(last.date())],
                champion={"rmse": rmse_c}, challenger={"rmse": rmse_n})
+    registry.log_event("insurance", "challenger_evaluated", out)  # audit trail either way: what was compared, and the verdict
     if promote:
         cm = res["meta"]
         cm["train_window"] = [cm["train_window"][0], str(hold_start.date())]
         registry.save_champion("insurance", chall, cm, event="promoted")
         res["reference"].to_parquet(config.MODELS / "insurance_reference.parquet")
-    else:
-        registry.log_event("insurance", "challenger_rejected", out)
     return out
 
 
