@@ -85,6 +85,13 @@ def save_report(kind: str, rep: dict) -> None:
             log_drift_to_db(kind, rep)
         except Exception as exc:                          # noqa: BLE001 - monitoring must never break the job
             print(f"[drift] could not log to database: {exc}")
+    if rep["overall"] == "alert":                          # close the loop: a drift *report* alone is easy to miss
+        from . import alerts
+        alerts.raise_alert("drift", "critical", kind=kind,
+                           message=f"{rep['name']}: drift alert, max PSI {rep['max_psi']} "
+                                   f"(top drivers: {', '.join(rep['top_drifting'][:3])})",
+                           payload={"max_psi": rep["max_psi"], "n_alert": rep["n_alert"],
+                                    "top_drifting": rep["top_drifting"]})
 
 
 def run_drift(kind: str, current: str = "recent", months: int = 3) -> dict:
