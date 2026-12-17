@@ -173,6 +173,9 @@ function decisionHTML(res, compact = false) {
       <div style="text-align:center;margin-top:-6px">${badge(dec)}
       <div class="small" style="margin-top:8px">risk band <b style="color:var(--text)">${esc(res.risk_band)}</b></div></div>
       ${res.policy_flags.map((f) => `<div class="warn-box">${esc(f)}</div>`).join("")}
+      ${res.anomaly && res.anomaly.flagged ? `<div class="warn-box">Unusual applicant: ${res.anomaly.features.slice(0, 3)
+        .map((f) => `${esc(f.feature.replace(/_/g, " "))} (${f.direction === "high" ? "much higher" : "much lower"} than typical)`)
+        .join(", ")} - the model is extrapolating well outside its training data for this profile.</div>` : ""}
     </div>
     ${compact ? "" : `<div>
       <div class="big">${res.cibil_score ? Math.round(res.cibil_score) : "New to credit"}</div>
@@ -209,12 +212,14 @@ function decisionHTML(res, compact = false) {
     else msg = `Risk of ${pct(p)} is well above the ${pct(thr)} break-even level: on average this loan would lose money.`;
     if (res.policy_flags.length) msg = "The application breaks a lending policy, so it is declined regardless of the model score.";
     let sugHtml = "";
-    const sug = res.suggestion;
-    if (sug && sug.max_eligible_amount_inr) {
-      sugHtml = `<div class="callout"><b>What would get approved?</b><br>A loan of up to <b>${inr(sug.max_eligible_amount_inr)}</b>
-        (EMI ${inr(sug.emi_inr)}) with the same tenure and profile, at PD ${pct(sug.probability_of_default)}.</div>`;
-    } else if (sug !== undefined && sug !== null) {
-      sugHtml = `<div class="callout">Reducing the amount alone would not make this application eligible; the credit profile is the main issue.</div>`;
+    const options = res.recourse_options || [];
+    if (options.length) {
+      sugHtml = `<div class="callout"><b>What would get approved?</b> ${options.length > 1 ? "Any one of these changes alone:" : ""}
+        <ul style="margin:8px 0 0 18px;padding:0">${options.map((o) => `<li style="margin-bottom:4px">${esc(o.description)}
+          <span class="small">(PD ${pct(o.probability_of_default)})</span></li>`).join("")}</ul></div>`;
+    } else if (res.suggestion !== undefined && res.suggestion !== null) {
+      sugHtml = `<div class="callout">No single realistic change (lower amount, longer tenure, added co-applicant income) alone
+        would make this application eligible; the credit profile is the main issue.</div>`;
     }
     html += `<div class="card">${cardTitle("What it means")}<p style="font-size:.9rem;line-height:1.5">${msg}</p>${sugHtml}
       <div class="small" style="margin-top:8px">${esc(res.model.name)} · v${esc(res.model.version)}</div></div>`;
@@ -360,9 +365,13 @@ async function renderInsurance() {
     const r = await api("POST", "/insurance/quote", body);
     if (r.error) { resultPane().innerHTML = errorCard(r.error); return; }
     const curveId = "insCurve" + Math.random().toString(36).slice(2, 8);
+    const anomalyHtml = r.anomaly && r.anomaly.flagged
+      ? `<div class="warn-box" style="margin-bottom:14px">Unusual applicant: ${r.anomaly.features.slice(0, 3)
+          .map((f) => `${esc(f.feature.replace(/_/g, " "))} (${f.direction === "high" ? "much higher" : "much lower"} than typical)`)
+          .join(", ")} - treat the quote as a wider extrapolation than usual.</div>` : "";
     resultPane().innerHTML = topbar("Insurance Pricing Forecast", "XGBoost premium prediction · 80% error range · SHAP drivers",
       [["Annual premium", inr(r.annual_premium_inr)], ["Per month", inr(r.monthly_equivalent_inr)]],
-      `Higher than <b>${r.percentile.toFixed(0)}%</b> of health policyholders in the training data`) +
+      `Higher than <b>${r.percentile.toFixed(0)}%</b> of health policyholders in the training data`) + anomalyHtml +
       `<div class="hero" style="margin-bottom:18px"><div class="grid" style="grid-template-columns:1.15fr 1.35fr 1fr;gap:20px">
         <div>${cardTitle("What if BMI changes?", "Predicted premium for this person across BMI")}
           <div style="position:relative;height:260px"><canvas id="${curveId}"></canvas></div></div>
@@ -507,15 +516,17 @@ async function renderLab() {
 /* ======================================================================================= MONITORING */
 function eventLabel(h) {
   const names = { challenger_evaluated: "Challenger evaluated", promoted: "Promoted", trained: "Trained",
-                  retrain_skipped: "Retrain skipped" };
+                  retrain_skipped: "Retrain skipped", shadow_started: "Shadow started",
+                  promoted_from_shadow: "Promoted (from shadow)", rolled_back: "Rolled back" };
   return names[h.event] || h.event || "";
 }
 function comparisonLabel(h) {
+  if (h.event === "rolled_back") return `Restored ${esc(h.name || "previous champion")} (was ${esc(h.rolled_back_from || "-")})`;
   if (h.champion && h.challenger) {
     const c = h.champion, n = h.challenger;
     const key = "auc" in c ? "auc" : "rmse" in c ? "rmse" : Object.keys(c)[0];
     const fmt = (v) => (key === "rmse" ? "Rs" + Math.round(v).toLocaleString() : v.toFixed(3));
-    return `${fmt(c[key])} → ${fmt(n[key])} (${h.promoted ? "won, promoted" : "did not beat champion"})`;
+    return `${fmt(c[key])} → ${fmt(n[key])} (${h.promoted ? "won, entering shadow" : "did not beat champion"})`;
   }
   return h.name || "";
 }
@@ -529,11 +540,15 @@ async function renderMonitor(kind = "loan") {
   });
   await renderMonBody(kind);
 }
+function alertSeverityColor(sev) { return sev === "critical" ? cssVar("--bad") : cssVar("--warn"); }
+
 async function renderMonBody(kind) {
   const body = document.getElementById("monBody");
   body.innerHTML = `<div class="loading">Loading…</div>`;
-  const [rep, trend, reg, perf] = await Promise.all([apiCached(`/monitor/drift/${kind}`), apiCached(`/monitor/drift-trend/${kind}`),
-    apiCached("/monitor/models"), apiCached(`/monitor/performance-trend/${kind}`)]);
+  const [rep, trend, reg, perf, alertsRes, shadow] = await Promise.all([
+    apiCached(`/monitor/drift/${kind}`), apiCached(`/monitor/drift-trend/${kind}`),
+    apiCached("/monitor/models"), apiCached(`/monitor/performance-trend/${kind}`),
+    apiCached("/monitor/alerts"), apiCached(`/monitor/shadow/${kind}`)]);
   if (rep.error || trend.error) { body.innerHTML = errorCard("No monitoring data yet. Run the drift job (python -m lia.drift)."); return; }
   const sd = rep.score_drift || {}, lr = rep.label_rate;
   let html = topbar("Monitoring", "Population Stability Index per feature and for the model score",
@@ -546,6 +561,15 @@ async function renderMonBody(kind) {
     ["Features on watch", String(rep.n_watch), `${rep.n_alert} on alert`],
     ["Default rate", lr ? `${pct(lr.reference)} → ${pct(lr.current)}` : "-", lr ? "training vs recent" : ""],
   ], 4);
+
+  const alerts = (alertsRes && alertsRes.alerts) || [];
+  html += `<div style="height:16px"></div><div class="card">${cardTitle("Alerts", "Drift, data-contract, real-label degradation, shadow and rollback events - newest first")}
+    ${alerts.length ? `<div style="max-height:220px;overflow:auto"><table class="data-table"><thead><tr><th>Time</th><th>Source</th><th>Kind</th><th>Message</th></tr></thead>
+    <tbody>${alerts.slice(0, 20).map((a) => `<tr><td>${esc(a.time || "")}</td>
+      <td><span class="badge" style="color:${alertSeverityColor(a.severity)}"><span class="dot"></span>${esc(a.source)}</span></td>
+      <td>${esc(a.kind || "-")}</td><td>${esc(a.message)}</td></tr>`).join("")}</tbody></table></div>`
+    : `<div class="small">No alerts raised yet - drift, data-contract and real-label checks are all within bounds.</div>`}</div>`;
+
   html += `<div style="height:16px"></div><div class="card">${cardTitle("Drift by month", "PSI of each month against the training reference · the dashed lines are the watch and alert levels")}
     <div style="height:340px"><canvas id="trendChart"></canvas></div></div>`;
 
@@ -569,15 +593,30 @@ async function renderMonBody(kind) {
   html += `<div style="height:18px"></div><div class="grid grid-2">
     <div class="card">${cardTitle("Latest check, per feature", rep.time.slice(0, 16).replace("T", " ") + " UTC")}<div style="height:${Math.max(300, 20 * rep.features.length)}px"><canvas id="psiChart"></canvas></div></div>
     <div class="card">${cardTitle("Model registry", "Every training, challenger evaluation and promotion is logged")}
+      ${shadow && shadow.active ? `<div class="callout" style="margin-bottom:10px"><b>Shadow challenger active</b> - ${esc(shadow.name || "")}
+        scored silently alongside the champion on ${shadow.requests_seen}/${shadow.min_requests} live requests needed
+        (${shadow.agreement_rate != null ? pct(shadow.agreement_rate) : "-"} agreement so far). Not yet serving.</div>` : ""}
+      <div style="margin-bottom:10px"><button class="btn btn-ghost" id="rollbackBtn">&#8634; Roll back ${esc(kind)} champion</button>
+        <span class="small" id="rollbackMsg" style="margin-left:8px"></span></div>
       ${reg ? `<div style="max-height:420px;overflow:auto"><table class="data-table"><thead><tr><th>Time</th><th>Kind</th><th>Event</th><th>Comparison</th></tr></thead>
       <tbody>${[...reg.history].reverse().slice(0, 14).map((h) => `<tr><td>${esc(h.time || "")}</td><td>${esc(h.kind || "")}</td><td>${esc(eventLabel(h))}</td><td>${esc(comparisonLabel(h))}</td></tr>`).join("")}</tbody></table></div>` : ""}
-      <div class="small" style="margin-top:6px">Scheduler: drift check every 24 h · retrain check every 30 days · a challenger replaces the champion only if it wins
-      on the latest labelled months. ${statusBadge(rep.overall)}</div></div>
+      <div class="small" style="margin-top:6px">Scheduler: drift check every 24 h · retrain check every 30 days · a winning challenger enters shadow mode
+      (scored silently on live traffic) before it ever serves. ${statusBadge(rep.overall)}</div></div>
   </div>`;
   body.innerHTML = html;
   document.getElementById("monRefresh").onclick = () => {
-    clearApiCache(`/monitor/drift/${kind}`); clearApiCache(`/monitor/drift-trend/${kind}`); clearApiCache("/monitor/models"); clearApiCache(`/monitor/performance-trend/${kind}`);
+    clearApiCache(`/monitor/drift/${kind}`); clearApiCache(`/monitor/drift-trend/${kind}`); clearApiCache("/monitor/models");
+    clearApiCache(`/monitor/performance-trend/${kind}`); clearApiCache("/monitor/alerts"); clearApiCache(`/monitor/shadow/${kind}`);
     renderMonBody(kind);
+  };
+  document.getElementById("rollbackBtn").onclick = async () => {
+    const msg = document.getElementById("rollbackMsg");
+    msg.textContent = "Rolling back…";
+    const r = await api("POST", `/admin/rollback/${kind}`, {});
+    if (r.error) { msg.textContent = r.error.includes("409") ? "No previous champion on record." : "Rollback failed."; return; }
+    msg.textContent = `Restored ${r.now_live.name} (v${r.now_live.version}).`;
+    clearApiCache("/monitor/models"); clearApiCache(`/monitor/meta/${kind}`);
+    setTimeout(() => renderMonBody(kind), 1200);
   };
 
   const months = trend.months;
