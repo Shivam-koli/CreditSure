@@ -28,11 +28,15 @@ def _age_days(meta: dict) -> float:
 
 def retrain_loan(force: bool = False) -> dict:
     from .loan_train import train_loan
+    shadow = registry.finalize_shadow("loan")
+    if registry.shadow_status("loan") is not None:
+        registry.log_event("loan", "retrain_skipped", {"reason": "shadow challenger already in progress"})
+        return {"kind": "loan", "retrained": False, "shadow": shadow, "reason": "shadow in progress"}
     art = registry.load_champion("loan")
     champ, meta = art["model"], art["meta"]
     drift = run_drift("loan", "recent")
     need = force or drift["overall"] == "alert" or _age_days(meta) > MAX_MODEL_AGE_DAYS
-    out = {"kind": "loan", "drift": drift["overall"], "max_psi": drift["max_psi"], "retrained": False}
+    out = {"kind": "loan", "drift": drift["overall"], "max_psi": drift["max_psi"], "retrained": False, "shadow": shadow}
     if not need:
         registry.log_event("loan", "retrain_skipped", {"reason": f"drift={drift['overall']}, model fresh"})
         return {**out, "reason": "no trigger"}
@@ -54,19 +58,26 @@ def retrain_loan(force: bool = False) -> dict:
                champion={"auc": auc_c, "value": val_c}, challenger={"auc": auc_n, "value": val_n})
     registry.log_event("loan", "challenger_evaluated", out)  # audit trail either way: what was compared, and the verdict
     if promote:
+        # Not an immediate promotion: the challenger enters shadow mode first (scored silently
+        # alongside the champion on live traffic, see lia.api) and only actually goes live once
+        # lia.registry.finalize_shadow confirms it behaves sanely on real requests, not just on holdout.
         cm["train_window"] = [cm["train_window"][0], str(hold_start.date())]
-        registry.save_champion("loan", chall, cm, event="promoted")
-        res["reference"].to_parquet(config.MODELS / "loan_reference.parquet")
+        registry.start_shadow("loan", chall, cm)
+        res["reference"].to_parquet(registry.shadow_reference_path("loan"))
     return out
 
 
 def retrain_insurance(force: bool = False) -> dict:
     from .insurance_train import train_insurance
+    shadow = registry.finalize_shadow("insurance")
+    if registry.shadow_status("insurance") is not None:
+        registry.log_event("insurance", "retrain_skipped", {"reason": "shadow challenger already in progress"})
+        return {"kind": "insurance", "retrained": False, "shadow": shadow, "reason": "shadow in progress"}
     art = registry.load_champion("insurance")
     champ, meta = art["model"], art["meta"]
     drift = run_drift("insurance", "recent")
     need = force or drift["overall"] == "alert" or _age_days(meta) > MAX_MODEL_AGE_DAYS
-    out = {"kind": "insurance", "drift": drift["overall"], "max_psi": drift["max_psi"], "retrained": False}
+    out = {"kind": "insurance", "drift": drift["overall"], "max_psi": drift["max_psi"], "retrained": False, "shadow": shadow}
     if not need:
         registry.log_event("insurance", "retrain_skipped", {"reason": f"drift={drift['overall']}, model fresh"})
         return {**out, "reason": "no trigger"}
@@ -87,8 +98,8 @@ def retrain_insurance(force: bool = False) -> dict:
     if promote:
         cm = res["meta"]
         cm["train_window"] = [cm["train_window"][0], str(hold_start.date())]
-        registry.save_champion("insurance", chall, cm, event="promoted")
-        res["reference"].to_parquet(config.MODELS / "insurance_reference.parquet")
+        registry.start_shadow("insurance", chall, cm)
+        res["reference"].to_parquet(registry.shadow_reference_path("insurance"))
     return out
 
 

@@ -6,8 +6,9 @@ import os
 import time
 from datetime import datetime, timezone
 
-from . import config
+from . import config, registry
 from .drift import run_drift
+from .monitoring import check_real_label_degradation
 from .retrain import main as retrain_main
 
 STATE = config.REPORTS / "scheduler_state.json"
@@ -30,6 +31,11 @@ def tick(state: dict, drift_hours: float, retrain_days: float) -> dict:
             for cur in ("recent", "new"):
                 r = run_drift(kind, cur)
                 print(f"[scheduler] drift {kind}/{cur}: {r['overall']} (max PSI {r['max_psi']})", flush=True)
+            perf = check_real_label_degradation(kind)
+            print(f"[scheduler] real-label {kind}: {perf['status']}", flush=True)
+            fin = registry.finalize_shadow(kind)
+            if fin["status"] != "none":
+                print(f"[scheduler] shadow {kind}: {fin['status']}", flush=True)
         state["last_drift"] = now.isoformat()
     if due(last_r, retrain_days * 24):
         retrain_main("all", force=False)
