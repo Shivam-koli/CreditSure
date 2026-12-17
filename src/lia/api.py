@@ -15,23 +15,81 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import config, registry
+from . import alerts, config, registry
 from .explain import INS_TEXT, LOAN_TEXT, reason_codes
-from .features import INS_ORIGIN, SECURED, build_insurance_features, build_loan_features
+from .features import INS_FEATURES, INS_ORIGIN, LOAN_FEATURES, SECURED, build_insurance_features, build_loan_features
 from .metrics import breakeven_pd, economics
 from .modeling import Explainer
+from .monitoring import performance_trend
 
 STATE: dict = {}
 
 
+def _ood_reference(kind: str, ref: pd.DataFrame, num_cols: list[str]) -> dict:
+    """Robust (median / MAD) reference stats per numeric feature, used to flag incoming requests
+    that fall well outside the training distribution (see _ood_flag). Median/MAD rather than
+    mean/std on purpose: training data has its own outliers, and a robust estimator keeps a handful
+    of them from drowning out the signal for everyone else."""
+    stats = {}
+    for c in num_cols:
+        s = pd.to_numeric(ref[c], errors="coerce").dropna()
+        if len(s) < 30:
+            continue
+        med = float(s.median())
+        mad = float((s - med).abs().median()) * 1.4826  # scale factor so MAD ~ std for a normal distribution
+        if mad > 1e-9:
+            stats[c] = {"median": med, "mad": mad}
+    return stats
+
+
 def _load_models():
-    for kind in ("loan", "insurance"):
+    for kind, num_cols in (("loan", LOAN_FEATURES), ("insurance", INS_FEATURES)):
         art = registry.load_champion(kind)
         model, meta = art["model"], art["meta"]
         pipe = model.pipe if kind == "loan" else model.point
-        STATE[kind] = {"model": model, "meta": meta, "explainer": Explainer(pipe, meta["features"])}
-    ref = pd.read_parquet(config.MODELS / "insurance_reference.parquet")
-    STATE["ins_dist"] = np.sort(STATE["insurance"]["model"].predict(ref))
+        ref = pd.read_parquet(config.MODELS / f"{kind}_reference.parquet")
+        STATE[kind] = {"model": model, "meta": meta, "explainer": Explainer(pipe, meta["features"]),
+                      "ood_ref": _ood_reference(kind, ref, [c for c in num_cols if c in ref])}
+    ins_ref = pd.read_parquet(config.MODELS / "insurance_reference.parquet")
+    STATE["ins_dist"] = np.sort(STATE["insurance"]["model"].predict(ins_ref))
+
+
+def _shadow_model(kind: str) -> dict | None:
+    """Lazily load and cache the shadow challenger (if one is active), keyed by its version - so a
+    newly started shadow is picked up within a request or two without restarting the API process,
+    the way a newly *promoted* champion currently needs a restart to take effect."""
+    status = registry.shadow_status(kind)  # cheap: reads the small registry.json, not a joblib
+    if not status:
+        STATE.pop(f"{kind}_shadow", None)
+        return None
+    cached = STATE.get(f"{kind}_shadow")
+    if cached and cached["version"] == status["version"]:
+        return cached
+    art = registry.load_shadow(kind)
+    if not art:
+        return None
+    cached = {"model": art["model"], "meta": art["meta"], "version": status["version"]}
+    STATE[f"{kind}_shadow"] = cached
+    return cached
+
+
+def _ood_flag(kind: str, row: pd.DataFrame) -> dict:
+    """|robust z-score| of each numeric feature in `row` against the training reference; flags the
+    request if OOD_N_FEATURES_FOR_ALERT or more features sit at/above OOD_Z_ALERT. Descriptive only -
+    never blocks a decision, just surfaces that the model is extrapolating for this applicant."""
+    ref = STATE[kind]["ood_ref"]
+    r = row.iloc[0]
+    hits = []
+    for col, st in ref.items():
+        v = r.get(col)
+        if v is None or (isinstance(v, float) and np.isnan(v)):
+            continue
+        z = (float(v) - st["median"]) / st["mad"]
+        if abs(z) >= config.OOD_Z_WARN:
+            hits.append({"feature": col, "z": round(float(z), 2), "direction": "high" if z > 0 else "low"})
+    hits.sort(key=lambda h: -abs(h["z"]))
+    n_alert = sum(1 for h in hits if abs(h["z"]) >= config.OOD_Z_ALERT)
+    return {"flagged": n_alert >= config.OOD_N_FEATURES_FOR_ALERT, "features": hits[:5]}
 
 
 @asynccontextmanager
@@ -179,6 +237,7 @@ def _explain_loan(row: pd.DataFrame, p: float, thr: float, econ_row: pd.Series, 
                       "expected_net_value": round((1 - p) * margin - p * loss)},
         "profile": _profile(r),
         "reasons_against": against, "reasons_for": favour,
+        "anomaly": _ood_flag("loan", row),
         "model": {"name": meta["name"], "version": meta["version"]}, **extra,
     }
 
@@ -200,8 +259,34 @@ def score_loan(app_in: LoanApplication):
     p = float(model.predict_proba(row)[0])
     thr, econ = _thresholds(row, meta)
     out = _explain_loan(row, p, float(thr[0]), econ.iloc[0], {})
-    out["suggestion"] = None if out["decision"] == "ELIGIBLE" else _max_eligible_amount(d, rate)
+    if out["decision"] == "ELIGIBLE":
+        out["suggestion"], out["recourse_options"] = None, []
+    else:
+        # "suggestion" keeps its original shape (amount-reduction only, always a dict once rejected)
+        # for backward compatibility; "recourse_options" is the fuller, newer set of independent
+        # single-lever paths to eligibility.
+        out["suggestion"] = _max_eligible_amount(d, rate) or {
+            "lever": "reduce_loan_amount", "description": "No feasible loan-amount reduction alone reaches eligibility",
+            "max_eligible_amount_inr": None}
+        out["recourse_options"] = _recourse_options(d, rate)
+    _shadow_score_loan(row, out["decision"])
     return out
+
+
+def _shadow_score_loan(row: pd.DataFrame, champion_decision: str) -> None:
+    """If a challenger is in shadow mode, score it silently on this same request and record whether
+    it agrees with the champion's decision - never returned to the caller. Failures here must never
+    break the real response, so they are swallowed and logged."""
+    shadow = _shadow_model("loan")
+    if shadow is None:
+        return
+    try:
+        sp = float(shadow["model"].predict_proba(row)[0])
+        sthr, _ = _thresholds(row, shadow["meta"])
+        s_decision = _decision(sp, float(sthr[0]), _policy_flags(row.iloc[0]))
+        registry.record_shadow_observation("loan", agree=(s_decision == champion_decision))
+    except Exception as exc:  # noqa: BLE001
+        print(f"[shadow] loan scoring failed: {exc!r}")
 
 
 def _max_eligible_amount(d: dict, rate: float):
@@ -217,9 +302,62 @@ def _max_eligible_amount(d: dict, rate: float):
     for (_, r), p, t in zip(g.iterrows(), pds, thr):
         if _decision(float(p), float(t), _policy_flags(r)) == "ELIGIBLE":
             amt = int(r["loan_amount_inr"] // 10000 * 10000)
-            return {"max_eligible_amount_inr": amt, "emi_inr": round(float(r["emi_inr"])),
+            return {"lever": "reduce_loan_amount", "description": f"Reduce the loan amount to {amt:,.0f}",
+                    "max_eligible_amount_inr": amt, "emi_inr": round(float(r["emi_inr"])),
                     "probability_of_default": round(float(p), 4)}
-    return {"max_eligible_amount_inr": None}
+    return None
+
+
+def _max_eligible_tenure(d: dict, rate: float):
+    """What-if: the longest tenure (same amount, rate and profile) that the model would approve -
+    a lower EMI/FOIR lever distinct from shrinking the loan itself."""
+    meta, model = STATE["loan"]["meta"], STATE["loan"]["model"]
+    options = [t for t in (d["tenure_months"] + step for step in (12, 24, 36, 60, 84, 120)) if t <= 360]
+    if not options:
+        return None
+    grid = pd.DataFrame([d] * len(options))
+    grid["tenure_months"] = options
+    grid["emi_inr"] = [_emi(d["loan_amount_inr"], rate, t) for t in options]
+    g = build_loan_features(grid)
+    pds = model.predict_proba(g)
+    thr, _ = _thresholds(g, meta)
+    for (_, r), p, t in zip(g.iterrows(), pds, thr):
+        if _decision(float(p), float(t), _policy_flags(r)) == "ELIGIBLE":
+            return {"lever": "extend_tenure", "description": f"Extend the tenure to {r['tenure_months']:.0f} months",
+                    "tenure_months": int(r["tenure_months"]), "emi_inr": round(float(r["emi_inr"])),
+                    "probability_of_default": round(float(p), 4)}
+    return None
+
+
+def _max_eligible_co_applicant_income(d: dict, rate: float):
+    """What-if: how much co-applicant income (added to an existing application, same everything else)
+    would be needed for approval - models the common real-world recourse of adding a co-applicant or
+    raising a declared one's income."""
+    meta, model = STATE["loan"]["meta"], STATE["loan"]["model"]
+    base = d["co_applicant_income_inr"]
+    steps = [base + d["monthly_income_inr"] * f for f in (0.25, 0.5, 0.75, 1.0, 1.5, 2.0)]
+    grid = pd.DataFrame([d] * len(steps))
+    grid["co_applicant_income_inr"] = steps
+    g = build_loan_features(grid)
+    pds = model.predict_proba(g)
+    thr, _ = _thresholds(g, meta)
+    for (_, r), p, t in zip(g.iterrows(), pds, thr):
+        if _decision(float(p), float(t), _policy_flags(r)) == "ELIGIBLE":
+            added = int(r["co_applicant_income_inr"] - base)
+            return {"lever": "add_co_applicant_income",
+                    "description": f"Add {added:,.0f}/month of co-applicant income",
+                    "co_applicant_income_inr": round(float(r["co_applicant_income_inr"])),
+                    "probability_of_default": round(float(p), 4)}
+    return None
+
+
+def _recourse_options(d: dict, rate: float) -> list:
+    """Actionable recourse: a small set of realistic single-lever changes, each independently
+    sufficient to flip the decision to ELIGIBLE, ranked cheapest-looking-first. This is a perturbation
+    search over the existing SHAP-explained model, not a separate model - the same decision surface
+    the reason codes already describe, read in the other direction ('what would move me across it')."""
+    options = [_max_eligible_amount(d, rate), _max_eligible_tenure(d, rate), _max_eligible_co_applicant_income(d, rate)]
+    return [o for o in options if o is not None]
 
 
 # ------------------------------------------------------------------ applications queue (new, unlabelled batch)
@@ -290,17 +428,34 @@ def quote_insurance(req: InsuranceRequest):
         g = pd.concat([row] * len(grid), ignore_index=True)
         g["bmi"], g["smoker"] = grid, smk
         curves[smk] = [round(float(v)) for v in model.predict(g)]
+    _shadow_score_insurance(row, prem)
     return {
         "bmi_curve": {"bmi": grid.tolist(), "non_smoker": curves["No"], "smoker": curves["Yes"]},
         "percentile": round(pct, 1), "bmi_band": band, "smoker": d["smoker"],
         "annual_premium_inr": round(prem), "range_low_inr": round(lo), "range_high_inr": round(hi),
         "range_confidence": "80%", "monthly_equivalent_inr": round(prem / 12), "bmi_used": round(bmi, 1),
         "raises_premium": up, "lowers_premium": down,
+        "anomaly": _ood_flag("insurance", row),
         "model": {"name": meta["name"], "version": meta["version"], "segment": meta["segment"],
                   "test_rmse_inr": round(meta["metrics"]["test"]["rmse"]),
                   "test_r2": round(meta["metrics"]["test"]["r2"], 3),
                   "linear_baseline_r2": round(meta["metrics"]["test"]["baseline_r2"], 3)},
     }
+
+
+def _shadow_score_insurance(row: pd.DataFrame, champion_premium: float, tolerance: float = 0.15) -> None:
+    """Same idea as _shadow_score_loan, for the regression model: 'agreement' means the shadow
+    challenger's quote lands within `tolerance` (relative) of the champion's, rather than an exact
+    decision match - there is no discrete decision to compare for a point prediction."""
+    shadow = _shadow_model("insurance")
+    if shadow is None:
+        return
+    try:
+        sp = float(shadow["model"].predict(row)[0])
+        agree = abs(sp - champion_premium) <= tolerance * max(champion_premium, 1.0)
+        registry.record_shadow_observation("insurance", agree=agree)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[shadow] insurance scoring failed: {exc!r}")
 
 
 @app.get("/monitor/models")
@@ -365,52 +520,55 @@ def monitor_performance_trend(kind: Literal["loan", "insurance"]):
     """Real-label monitoring: the deployed champion's performance against actual outcomes, month by
     month - the complement to the data-drift trend above (that one watches the inputs; this one
     watches whether the model's own calls are still holding up once the truth is known)."""
-    from sklearn.metrics import matthews_corrcoef, r2_score, roc_auc_score
-
-    from .etl import load_clean
-
     key = (kind, STATE[kind]["meta"]["version"])
     cache = STATE.setdefault("perf_trend", {})
     if key in cache:
         return cache[key]
-    meta, model = STATE[kind]["meta"], STATE[kind]["model"]
-    trained_through = meta["train_window"][1] if meta.get("train_window") else None
-    rows = []
-    if kind == "loan":
-        df = build_loan_features(load_clean("loan"))
-        df["month"] = df["application_date"].dt.to_period("M").astype(str)
-        thr = meta["threshold"]
-        for m, g in df.groupby("month"):
-            rec = {"month": m, "n": int(len(g))}
-            lab = g[g["default_flag"].notna()]
-            rec["matured"] = int(len(lab))
-            if len(lab) >= 30:
-                y = lab["default_flag"].astype(int).values
-                p = model.predict_proba(lab)
-                rec["auc"] = round(float(roc_auc_score(y, p)), 4) if len(set(y)) > 1 else None
-                rec["mcc"] = round(float(matthews_corrcoef(y, p >= thr)), 4)
-                rec["observed_default_rate"] = round(float(y.mean()), 4)
-            rows.append(rec)
-        out = {"metric": "auc", "metric_label": "ROC-AUC", "secondary": "mcc", "secondary_label": "MCC @ deployed threshold",
-               "baseline": round(meta["metrics"]["test"]["roc_auc"], 4), "higher_is_better": True,
-               "trained_through": trained_through, "months": rows}
-    else:
-        df = build_insurance_features(load_clean("insurance"))
-        df = df[df["plan_type"] == "Health"]
-        df["month"] = df["application_date"].dt.to_period("M").astype(str)
-        for m, g in df.groupby("month"):
-            rec = {"month": m, "n": int(len(g))}
-            if len(g) >= 30:
-                y = g["annual_premium_inr"].values
-                p = model.predict(g)
-                rec["rmse"] = round(float(np.sqrt(np.mean((p - y) ** 2))), 0)
-                rec["r2"] = round(float(r2_score(y, p)), 4)
-            rows.append(rec)
-        out = {"metric": "rmse", "metric_label": "RMSE (Rs)", "secondary": "r2", "secondary_label": "R\u00b2",
-               "baseline": round(meta["metrics"]["test"]["rmse"], 0), "higher_is_better": False,
-               "trained_through": trained_through, "months": rows}
+    out = performance_trend(kind, STATE[kind]["model"], STATE[kind]["meta"])
     cache[key] = out
     return out
+
+
+@app.get("/monitor/alerts")
+def monitor_alerts(limit: int = 50):
+    """Every drift-alert, validation-contract failure, real-label degradation, shadow disagreement
+    and rollback raised by the system, newest first - the single place to see what, if anything, has
+    needed attention (see lia.alerts)."""
+    return {"alerts": alerts.recent_alerts(limit)}
+
+
+@app.get("/monitor/shadow/{kind}")
+def monitor_shadow(kind: Literal["loan", "insurance"]):
+    """Status of the shadow challenger (if any) currently being scored silently alongside the live
+    champion - how many live requests it has seen, how often it agrees, and how many it needs before
+    it is eligible to be promoted or flagged for manual review (see lia.registry.finalize_shadow)."""
+    status = registry.shadow_status(kind)
+    if not status:
+        return {"active": False}
+    agreement = status["agreements"] / status["requests_seen"] if status["requests_seen"] else None
+    return {"active": True, **status, "agreement_rate": round(agreement, 4) if agreement is not None else None}
+
+
+@app.post("/admin/rollback/{kind}")
+def admin_rollback(kind: Literal["loan", "insurance"]):
+    """Restore the champion that was live immediately before the current one (e.g. after real-label
+    monitoring shows the current one has degraded). Reloads it into the running API process
+    immediately - no restart required, unlike an ordinary promotion."""
+    try:
+        meta = registry.rollback_champion(kind)
+    except (ValueError, FileNotFoundError) as exc:
+        raise HTTPException(409, str(exc))
+    art = registry.load_champion(kind)
+    model = art["model"]
+    pipe = model.pipe if kind == "loan" else model.point
+    ref = pd.read_parquet(config.MODELS / f"{kind}_reference.parquet")
+    num_cols = LOAN_FEATURES if kind == "loan" else INS_FEATURES
+    STATE[kind] = {"model": model, "meta": meta, "explainer": Explainer(pipe, meta["features"]),
+                  "ood_ref": _ood_reference(kind, ref, [c for c in num_cols if c in ref])}
+    STATE.pop("perf_trend", None), STATE.pop("trend", None)
+    if kind == "insurance":
+        STATE["ins_dist"] = np.sort(model.predict(ref))
+    return {"status": "rolled_back", "now_live": {"name": meta["name"], "version": meta["version"]}}
 
 
 @app.get("/monitor/meta/{kind}")

@@ -80,3 +80,49 @@ def test_drift_trend_shows_august_shift(client):
 def test_quote_extras(client):
     r = client.post("/insurance/quote", json=dict(age=35, sex="Male", height_cm=172, weight_kg=78)).json()
     assert 0 <= r["percentile"] <= 100 and len(r["bmi_curve"]["bmi"]) == len(r["bmi_curve"]["smoker"])
+
+
+def test_anomaly_flag_present_on_both_endpoints(client):
+    loan = client.post("/loan/score", json=STRONG).json()
+    assert "flagged" in loan["anomaly"] and isinstance(loan["anomaly"]["features"], list)
+    quote = client.post("/insurance/quote", json=dict(age=35, sex="Male", height_cm=172, weight_kg=78)).json()
+    assert "flagged" in quote["anomaly"]
+
+
+def test_extreme_applicant_flags_as_anomalous(client):
+    # derived ratio features (FOIR etc) can go far outside the training distribution even though
+    # every individual input is within its own schema bounds - exactly what the OOD check is for.
+    extreme = {**RISKY, "existing_emi_inr": 60000, "monthly_income_inr": 20000, "loan_amount_inr": 9000000}
+    r = client.post("/loan/score", json=extreme).json()
+    assert r["anomaly"]["flagged"] is True and len(r["anomaly"]["features"]) >= 2
+
+
+def test_recourse_options_present_for_borderline_rejection(client):
+    b = dict(age=29, employment_type="Salaried", years_employed=4, monthly_income_inr=45000,
+            loan_amount_inr=1200000, tenure_months=36, loan_purpose="Personal Loan", cibil_score=710,
+            existing_emi_inr=5000, city_tier=1)
+    r = client.post("/loan/score", json=b).json()
+    assert r["decision"] != "ELIGIBLE"
+    assert isinstance(r["recourse_options"], list)
+    for opt in r["recourse_options"]:
+        assert {"lever", "description", "probability_of_default"} <= opt.keys()
+
+
+def test_recourse_options_empty_when_eligible(client):
+    r = client.post("/loan/score", json=STRONG).json()
+    assert r["decision"] == "ELIGIBLE" and r["recourse_options"] == [] and r["suggestion"] is None
+
+
+def test_monitor_alerts_endpoint(client):
+    r = client.get("/monitor/alerts").json()
+    assert "alerts" in r and isinstance(r["alerts"], list)
+
+
+def test_shadow_status_endpoint_when_none_active(client):
+    r = client.get("/monitor/shadow/loan").json()
+    assert r == {"active": False}
+
+
+def test_rollback_without_history_returns_409(client):
+    # a freshly trained model has no prior champion on record to roll back to
+    assert client.post("/admin/rollback/insurance").status_code == 409
