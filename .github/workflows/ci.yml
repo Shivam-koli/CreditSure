@@ -12,4 +12,7 @@ jobs:
         env: { PYTHONPATH: src }
       - run: pytest -q
         env: { PYTHONPATH: src }
+      - name: integration smoke test (boots the real API over HTTP, not the in-process test client)
+        run: python scripts/ci_smoke_test.py
+        env: { PYTHONPATH: src }
 
