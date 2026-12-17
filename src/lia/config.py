@@ -37,3 +37,16 @@ PSI_WARN = 0.10
 PSI_ALERT = 0.25
 
 INSURANCE_INTERVAL = (0.10, 0.90)   # 80% prediction interval
+
+# ---- real-label performance degradation alert bar (vs the metric the champion was trained to hit) ----
+PERF_DEGRADATION_ABS = {"loan": 0.03}          # ROC-AUC points below the test-set baseline
+PERF_DEGRADATION_PCT = {"insurance": 0.10}     # RMSE allowed to rise above the test-set baseline
+
+# ---- shadow deployment: a promoted challenger scores live traffic silently before it ever serves ----
+SHADOW_MIN_REQUESTS = 30            # live requests observed before a shadow is eligible to finalize
+SHADOW_DISAGREEMENT_ALERT = 0.15    # disagreement rate with the champion above this -> flagged, not auto-promoted
+
+# ---- out-of-distribution (OOD) flag on incoming requests: |robust z-score| vs the training reference ----
+OOD_Z_WARN = 3.0
+OOD_Z_ALERT = 5.0
+OOD_N_FEATURES_FOR_ALERT = 2         # this many features at/above OOD_Z_ALERT -> flag the request as OOD
