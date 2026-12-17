@@ -1,35 +1,38 @@
 {
   "champions": {
     "loan": {
-      "version": "20261212T070831Z",
-      "name": "XGBoost (tuned, BayesSearchCV)",
+      "version": "20261217T060951Z",
+      "name": "Logistic regression (GLM), no SMOTE",
       "rule": "breakeven",
-      "threshold": 0.22,
+      "threshold": 0.3,
       "train_window": [
         "2023-11-01",
-        "2026-04-30"
+        "2026-01-31"
       ],
       "metrics": {
         "val": {
-          "roc_auc": 0.8704072219194132,
-          "pr_auc": 0.6910171113916534,
-          "mcc_best": 0.5649406582016068,
-          "brier": 0.09659754184756436
+          "roc_auc": 0.8587414128851247,
+          "pr_auc": 0.6552872761213584,
+          "mcc_best": 0.5241494560539834,
+          "brier": 0.09494467159942728,
+          "ece": 0.011330731599312659
         },
         "test": {
-          "roc_auc": null,
-          "pr_auc": null,
-          "mcc_best": null,
-          "mcc_at_global_threshold": null,
-          "value_global_threshold": null,
-          "value_breakeven_rule": null,
-          "value_approve_all": null,
-          "approval_rate_global": null
+          "roc_auc": 0.8618173478854594,
+          "pr_auc": 0.7217248154026029,
+          "mcc_best": 0.575649731894005,
+          "mcc_at_global_threshold": 0.5432700414962972,
+          "brier": 0.11212362524343186,
+          "ece": 0.023834556342947743,
+          "value_global_threshold": 42467462.05221913,
+          "value_breakeven_rule": 50021488.0599372,
+          "value_approve_all": -551197.6366248699,
+          "approval_rate_global": 0.7295081967213115
         }
       }
     },
     "insurance": {
-      "version": "20261121T093843Z",
+      "version": "20261217T061650Z",
       "name": "XGBoost (log target, tuned)",
       "rule": null,
       "threshold": null,
@@ -39,22 +42,88 @@
       ],
       "metrics": {
         "test": {
-          "rmse": 8138.533736935715,
-          "mae": 3230.87941077544,
-          "r2": 0.8345829969973542,
-          "baseline_rmse": 11026.474731958926,
-          "baseline_r2": 0.6963584602643396,
-          "rmse_improvement_vs_linear": 0.2619097277439777,
-          "interval_coverage_80": 0.8307240704500979,
-          "interval_median_rel_width": 0.6628497494475236,
+          "rmse": 8382.134953212802,
+          "mae": 3260.1743934467113,
+          "r2": 0.8245323299530737,
+          "baseline_rmse": 11026.47473195893,
+          "baseline_r2": 0.6963584602643393,
+          "rmse_improvement_vs_linear": 0.23981733446337317,
+          "interval_coverage_80": 0.815068493150685,
+          "interval_median_rel_width": 0.6416278827393251,
           "interval_coverage_by_smoker": {
-            "Yes": 0.7151162790697675,
-            "No": 0.858343337334934
-          }
+            "Yes": 0.7325581395348837,
+            "No": 0.8391356542617047
+          },
+          "interval_coverage_80_ci": [
+            0.790100869276319,
+            0.8376763626082138
+          ],
+          "interval_coverage_by_decile": [
+            {
+              "decile": 1,
+              "pred_mid": 2665.0,
+              "coverage": 0.8737864077669902,
+              "n": 103
+            },
+            {
+              "decile": 2,
+              "pred_mid": 4301.0,
+              "coverage": 0.8823529411764706,
+              "n": 102
+            },
+            {
+              "decile": 3,
+              "pred_mid": 5576.0,
+              "coverage": 0.9411764705882353,
+              "n": 102
+            },
+            {
+              "decile": 4,
+              "pred_mid": 6944.0,
+              "coverage": 0.8529411764705882,
+              "n": 102
+            },
+            {
+              "decile": 5,
+              "pred_mid": 8450.0,
+              "coverage": 0.7745098039215687,
+              "n": 102
+            },
+            {
+              "decile": 6,
+              "pred_mid": 9854.0,
+              "coverage": 0.8137254901960784,
+              "n": 102
+            },
+            {
+              "decile": 7,
+              "pred_mid": 11733.0,
+              "coverage": 0.6862745098039216,
+              "n": 102
+            },
+            {
+              "decile": 8,
+              "pred_mid": 14512.0,
+              "coverage": 0.803921568627451,
+              "n": 102
+            },
+            {
+              "decile": 9,
+              "pred_mid": 24537.0,
+              "coverage": 0.7843137254901961,
+              "n": 102
+            },
+            {
+              "decile": 10,
+              "pred_mid": 57310.0,
+              "coverage": 0.7378640776699029,
+              "n": 103
+            }
+          ]
         },
         "val": {
-          "rmse": 6454.920266921147,
-          "r2": 0.8558522411031702
+          "rmse": 6521.492235752954,
+          "r2": 0.8528636109464223
         }
       }
     }
@@ -432,6 +501,187 @@
       },
       "challenger": {
         "rmse": 7719.2673507821655
+      }
+    },
+    {
+      "time": "20261212T072641Z",
+      "kind": "loan",
+      "event": "trained",
+      "name": "Logistic regression (GLM), no SMOTE",
+      "metrics": {
+        "val": {
+          "roc_auc": 0.8587414128851247,
+          "pr_auc": 0.6552872761213584,
+          "mcc_best": 0.5241494560539834,
+          "brier": 0.09494467159942728
+        },
+        "test": {
+          "roc_auc": 0.8618173478854594,
+          "pr_auc": 0.7217248154026029,
+          "mcc_best": 0.575649731894005,
+          "mcc_at_global_threshold": 0.5432700414962972,
+          "value_global_threshold": 42467462.05221913,
+          "value_breakeven_rule": 50021488.0599372,
+          "value_approve_all": -551197.6366248699,
+          "approval_rate_global": 0.7295081967213115
+        }
+      }
+    },
+    {
+      "time": "20261212T072735Z",
+      "kind": "insurance",
+      "event": "trained",
+      "name": "XGBoost (log target, tuned)",
+      "metrics": {
+        "test": {
+          "rmse": 8382.134953212802,
+          "mae": 3260.1743934467113,
+          "r2": 0.8245323299530737,
+          "baseline_rmse": 11026.47473195893,
+          "baseline_r2": 0.6963584602643393,
+          "rmse_improvement_vs_linear": 0.23981733446337317,
+          "interval_coverage_80": 0.815068493150685,
+          "interval_median_rel_width": 0.6416278827393251,
+          "interval_coverage_by_smoker": {
+            "Yes": 0.7325581395348837,
+            "No": 0.8391356542617047
+          }
+        },
+        "val": {
+          "rmse": 6521.492235752954,
+          "r2": 0.8528636109464223
+        }
+      }
+    },
+    {
+      "time": "20261217T055737Z",
+      "kind": "loan",
+      "event": "retrain_skipped",
+      "reason": "drift=watch, model fresh"
+    },
+    {
+      "time": "20261217T055738Z",
+      "kind": "insurance",
+      "event": "retrain_skipped",
+      "reason": "drift=stable, model fresh"
+    },
+    {
+      "time": "20261217T060951Z",
+      "kind": "loan",
+      "event": "trained",
+      "name": "Logistic regression (GLM), no SMOTE",
+      "metrics": {
+        "val": {
+          "roc_auc": 0.8587414128851247,
+          "pr_auc": 0.6552872761213584,
+          "mcc_best": 0.5241494560539834,
+          "brier": 0.09494467159942728,
+          "ece": 0.011330731599312659
+        },
+        "test": {
+          "roc_auc": 0.8618173478854594,
+          "pr_auc": 0.7217248154026029,
+          "mcc_best": 0.575649731894005,
+          "mcc_at_global_threshold": 0.5432700414962972,
+          "brier": 0.11212362524343186,
+          "ece": 0.023834556342947743,
+          "value_global_threshold": 42467462.05221913,
+          "value_breakeven_rule": 50021488.0599372,
+          "value_approve_all": -551197.6366248699,
+          "approval_rate_global": 0.7295081967213115
+        }
+      }
+    },
+    {
+      "time": "20261217T061650Z",
+      "kind": "insurance",
+      "event": "trained",
+      "name": "XGBoost (log target, tuned)",
+      "metrics": {
+        "test": {
+          "rmse": 8382.134953212802,
+          "mae": 3260.1743934467113,
+          "r2": 0.8245323299530737,
+          "baseline_rmse": 11026.47473195893,
+          "baseline_r2": 0.6963584602643393,
+          "rmse_improvement_vs_linear": 0.23981733446337317,
+          "interval_coverage_80": 0.815068493150685,
+          "interval_median_rel_width": 0.6416278827393251,
+          "interval_coverage_by_smoker": {
+            "Yes": 0.7325581395348837,
+            "No": 0.8391356542617047
+          },
+          "interval_coverage_80_ci": [
+            0.790100869276319,
+            0.8376763626082138
+          ],
+          "interval_coverage_by_decile": [
+            {
+              "decile": 1,
+              "pred_mid": 2665.0,
+              "coverage": 0.8737864077669902,
+              "n": 103
+            },
+            {
+              "decile": 2,
+              "pred_mid": 4301.0,
+              "coverage": 0.8823529411764706,
+              "n": 102
+            },
+            {
+              "decile": 3,
+              "pred_mid": 5576.0,
+              "coverage": 0.9411764705882353,
+              "n": 102
+            },
+            {
+              "decile": 4,
+              "pred_mid": 6944.0,
+              "coverage": 0.8529411764705882,
+              "n": 102
+            },
+            {
+              "decile": 5,
+              "pred_mid": 8450.0,
+              "coverage": 0.7745098039215687,
+              "n": 102
+            },
+            {
+              "decile": 6,
+              "pred_mid": 9854.0,
+              "coverage": 0.8137254901960784,
+              "n": 102
+            },
+            {
+              "decile": 7,
+              "pred_mid": 11733.0,
+              "coverage": 0.6862745098039216,
+              "n": 102
+            },
+            {
+              "decile": 8,
+              "pred_mid": 14512.0,
+              "coverage": 0.803921568627451,
+              "n": 102
+            },
+            {
+              "decile": 9,
+              "pred_mid": 24537.0,
+              "coverage": 0.7843137254901961,
+              "n": 102
+            },
+            {
+              "decile": 10,
+              "pred_mid": 57310.0,
+              "coverage": 0.7378640776699029,
+              "n": 103
+            }
+          ]
+        },
+        "val": {
+          "rmse": 6521.492235752954,
+          "r2": 0.8528636109464223
+        }
       }
     }
   ]

@@ -34,3 +34,10 @@
 {"time": "2026-12-12T07:08:07+00:00", "name": "insurance:recent", "overall": "stable", "n_alert": 0, "n_watch": 0, "max_psi": 0.0608, "top_drifting": ["bmi", "zone", "age", "occupation", "sex"]}
 {"time": "2026-12-12T07:08:07+00:00", "name": "insurance:new", "overall": "watch", "n_alert": 0, "n_watch": 1, "max_psi": 0.1343, "top_drifting": ["sum_assured_inr", "age", "bmi", "sex", "smoker"]}
 {"time": "2026-12-12T07:08:32+00:00", "name": "insurance:recent", "overall": "stable", "n_alert": 0, "n_watch": 0, "max_psi": 0.0608, "top_drifting": ["bmi", "zone", "age", "occupation", "sex"]}
+{"time": "2026-12-17T05:57:30+00:00", "name": "insurance:recent", "overall": "stable", "n_alert": 0, "n_watch": 0, "max_psi": 0.0608, "top_drifting": ["bmi", "zone", "age", "occupation", "sex"]}
+{"time": "2026-12-17T05:57:30+00:00", "name": "insurance:new", "overall": "watch", "n_alert": 0, "n_watch": 1, "max_psi": 0.1343, "top_drifting": ["sum_assured_inr", "age", "bmi", "sex", "smoker"]}
+{"time": "2026-12-17T05:57:35+00:00", "name": "insurance:recent", "overall": "stable", "n_alert": 0, "n_watch": 0, "max_psi": 0.0608, "top_drifting": ["bmi", "zone", "age", "occupation", "sex"]}
+{"time": "2026-12-17T05:57:35+00:00", "name": "insurance:new", "overall": "watch", "n_alert": 0, "n_watch": 1, "max_psi": 0.1343, "top_drifting": ["sum_assured_inr", "age", "bmi", "sex", "smoker"]}
+{"time": "2026-12-17T05:57:38+00:00", "name": "insurance:recent", "overall": "stable", "n_alert": 0, "n_watch": 0, "max_psi": 0.0608, "top_drifting": ["bmi", "zone", "age", "occupation", "sex"]}
+{"time": "2026-12-17T06:07:00+00:00", "name": "insurance:recent", "overall": "stable", "n_alert": 0, "n_watch": 0, "max_psi": 0.0608, "top_drifting": ["bmi", "zone", "age", "occupation", "sex"]}
+{"time": "2026-12-17T06:07:00+00:00", "name": "insurance:new", "overall": "watch", "n_alert": 0, "n_watch": 1, "max_psi": 0.1343, "top_drifting": ["sum_assured_inr", "age", "bmi", "sex", "smoker"]}
