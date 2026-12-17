@@ -10,6 +10,8 @@ One web app, two modules:
 * **Insurance pricing**: predicts an individual's annual health premium with an 80% error range. This is premium **prediction**; a monthly written-premium series for forecasting is also available as a SQL view.
 
 > **Data disclosure.** The data is a **synthetic dataset seeded from public datasets** (Kaggle). It is not real customer data and contains no employer material. See [`docs/DATA_CARD.md`](docs/DATA_CARD.md).
+>
+> **Model documentation.** Full model cards - intended use, segment-level performance, calibration, known limitations, monitoring policy - for each model: [`docs/MODEL_CARD_LOAN.md`](docs/MODEL_CARD_LOAN.md), [`docs/MODEL_CARD_INSURANCE.md`](docs/MODEL_CARD_INSURANCE.md).
 
 ## 2. Tech stack & architecture
 
