@@ -19,16 +19,23 @@ def read_raw(name: str) -> pd.DataFrame:
     return pd.read_csv(config.DATA_RAW / FILES[name][0], dtype=str, keep_default_na=False)
 
 
-def run_etl(write_db: bool = True) -> dict:
+def run_etl(write_db: bool = True, validate: bool = True) -> dict:
     config.DATA_PROCESSED.mkdir(parents=True, exist_ok=True)
     config.REPORTS.mkdir(parents=True, exist_ok=True)
-    reports = {}
+    reports, cleaned = {}, {}
     for name, (_, fn, out) in FILES.items():
         clean, rep = fn(read_raw(name))
         clean.to_parquet(config.DATA_PROCESSED / out, index=False)
         reports[name] = rep
+        cleaned[name] = clean
         print(f"[etl] {name:14s} {rep['rows_in']:>6} -> {rep['rows_out']:>6} rows")
     (config.REPORTS / "data_quality.json").write_text(json.dumps(reports, indent=2, default=str))
+    if validate:
+        # Data-contract gate: cleaning repairs what it safely can; this confirms the contract holds
+        # afterwards and halts the run loudly (DataValidationError) rather than training on data that
+        # fails its own contract. See lia.validation for the declarative rules.
+        from .validation import validate_all
+        validate_all(cleaned)
     if write_db and config.DATABASE_URL:
         from . import db
         db.load_all()
