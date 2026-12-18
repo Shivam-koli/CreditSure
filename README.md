@@ -71,7 +71,108 @@ How to read the table:
 
 **Monitoring.** Comparing the reference window with Aug-Oct 2026: interest-rate PSI is 0.15 and channel mix PSI is 0.12 (*watch*), and the default rate rose from 17.9% to 23.0%. The control period has PSI 0.005. The retrain job promotes a challenger only if it beats the champion on the latest labelled window; every decision is logged in `models/registry.json`.
 
-## 4. Repository map
+## 4. Power BI dashboard
+
+Four report pages on the standard 1280 x 720 Power BI canvas. They turn the models and monitoring from sections 2-3 into portfolio-level answers. Same champions, same registry, same data - nothing is re-estimated for the dashboard.
+
+| | |
+|---|---|
+| **Why** | A model scores one application at a time. A credit head or pricing team asks portfolio questions: is the book getting riskier, where, is the model still working, and what does it earn? |
+| **What** | Approval and default trends, decision quality at the live threshold, gains/lift, risk segmentation, premium growth and mix, model quality, drift and the champion/challenger registry. |
+| **Which** | Cards, combo charts, bar/column charts, donuts, matrices, tables, a multi-row card, and a Between date slicer - all native Power BI visual types. |
+| **Outcome** | The loan model separates risk and the approval rule makes money; risk is concentrated in a few predictable segments; drift from Aug 2026 is visible and traced to one input; the insurance model beats its linear baseline. See the outcomes list at the end of this section. |
+
+### 4.1 Why a dashboard
+
+| Question a stakeholder asks | Where it is answered |
+|---|---|
+| Is approval holding up, and is the book getting riskier? | Page 1 - Executive Overview |
+| Is the approval rule worth money, and how good is the risk ranking? | Page 1 (decision quality) and Page 2 (gains and lift) |
+| Which customers and segments drive defaults? | Page 2 - Risk Segmentation |
+| Is premium growing, and what drives price? | Page 3 - Insurance Growth |
+| Can we trust the models today, and what changed? | Page 4 - MLOps and Governance |
+
+The README tables in section 3 are a snapshot. The dashboard puts model quality, drift and registry decisions beside the business numbers, so a reviewer can see whether the models are still doing their job.
+
+### 4.2 What analysis is going on
+
+| Analysis | How it is computed | Source |
+|---|---|---|
+| Approval vs default trend | Monthly default rate on matured loans next to the champion's approval rate for each month's applications | cleaned loan data, champion model |
+| Decision quality at 0.30 | Approved/declined x repaid/defaulted counts on 21,838 matured loans | champion model, loan outcomes |
+| Gains, lift, KS | Loans ranked by predicted PD into deciles; cumulative defaults captured and KS statistic | champion model |
+| Risk segmentation | Default rate by CIBIL band, FOIR band and purpose x employment (cells need 100+ matured loans; top/bottom 10 need 150+) | cleaned loan data |
+| Premium growth and mix | Monthly written premium, average premium, plan/zone/age/occupation splits; smoker loading = smoker average / non-smoker average premium per plan | cleaned insurance data (19,700 policies) |
+| Model quality | Champion vs linear baseline, 12 candidate models, 80% interval coverage by predicted-premium decile | `reports/`, `models/registry.json` |
+| Drift and governance | Monthly max PSI per portfolio against the reference window, PSI by feature, registry event log (25 events) | `src/lia/drift.py`, `models/registry.json` |
+
+Data notes: the data is synthetic (see the data disclosure above). The window is Jan-Oct 2026. Default rate is shown only for matured loans, so Sep-Oct bars are empty until those loans mature. The insurance quality visuals show the metrics stored when the champion was trained; they are not re-scored for the dashboard.
+
+### 4.3 Which visuals explain what
+
+#### Page 1 - Executive Overview
+
+![Executive Overview](docs/dashboard/01-executive-overview.png)
+
+| Visual | Type | What it explains |
+|---|---|---|
+| Approval / YTD / AUC / default / YoY | Cards | Oct approval 76.0%, YTD 79.1%, champion test ROC-AUC 86.2%, Aug default rate 23.4%, Oct approval -3.5 pp vs Oct 2025 |
+| Approval Rate vs Default Rate | Line and clustered column | Approval held near 80% until July, then fell to 73% in August as default rate rose to 23.4% |
+| Book and Model Quality | Multi-row card | Rs 1,461 cr approved (74.8% of Rs 1,953 cr applied), +Rs 5.00 cr value vs -Rs 0.06 cr approving everything, KS 0.554 |
+| Decision Quality (0.30) | Table, colour scale | Bad rate 8.3% on approvals; 58.5% of declined applications would have defaulted |
+| Application Share by Channel, Approval by Segment | Donut, clustered bar | Branch 37%, Online 32%, DSA 22%, Partner 10%; Self-employed approval 73.7% vs Salaried 81.4% |
+| CIBIL and FOIR Drift | Line (indexed, Jan = 100) | FOIR jumps from August while average CIBIL drifts down |
+
+#### Page 2 - Risk Segmentation
+
+![Risk Segmentation](docs/dashboard/02-risk-segmentation.png)
+
+| Visual | Type | What it explains |
+|---|---|---|
+| Overall default, high-risk share, KS, top-decile capture | Cards | 18.0% default, 27.6% of the book above 60% FOIR, KS 0.554, riskiest decile captures 41.9% of defaults |
+| Gains and Lift by PD Decile | Line and clustered column | Decile 1 defaults at 75.3% (4.18x lift); the model ranks risk, not just classifies |
+| Risk Tier Composition | Donut | How the matured book splits across CIBIL bands |
+| Default Rate by CIBIL / FOIR band | Column charts | CIBIL under 650 defaults 52.6% vs 5.5% above 800; FOIR above 80% defaults 43.6% vs 9.7% below 30% |
+| Purpose x Employment | Matrix, colour scale | Self-employed business loans are worst (39.2%); self-employed home improvement is best (9.8%) |
+| Top 10 highest / lowest-risk segments | Bar charts | Where to tighten policy and where to grow |
+
+#### Page 3 - Insurance Growth
+
+![Insurance Growth](docs/dashboard/03-insurance-growth.png)
+
+| Visual | Type | What it explains |
+|---|---|---|
+| Premium written Oct / YTD, R², RMSE gain, coverage | Cards | Rs 3.52 cr in October, Rs 33.36 cr YTD (+18.3% like-for-like), R² 82.5%, RMSE 24% below baseline, 81.5% interval coverage |
+| Premium Written by Month | Line and clustered column | Total premium against average premium per policy |
+| Champion vs Linear Baseline | Table | RMSE Rs 8,382 vs Rs 11,026; R² 0.825 vs 0.696 |
+| Share by Plan Type and Zone | Donuts | ULIP 42.5%, Nonpar 32.7%, Health 14.6%, Par 10.2% of Rs 103.8 cr; West is the largest zone |
+| Avg Premium by Age Band and Occupation | Column, bar | Premium rises from Rs 26k (18-25) to Rs 77k (46-55); occupation barely moves price (Rs 50.0k-55.4k) |
+| Smoker Loading by Plan Type | Table, colour scales | Health plans carry a 4.77x smoker loading; ULIP is 1.01x |
+
+#### Page 4 - MLOps and Governance
+
+![MLOps and Governance](docs/dashboard/04-mlops-governance.png)
+
+| Visual | Type | What it explains |
+|---|---|---|
+| Registry events, loan PSI, insurance PSI, candidates | Cards | 25 registry events, loan max PSI 0.162 (watch), insurance 0.065 (stable), 12 candidate models |
+| Drift Trend - Max PSI by Month | Line with 0.10 and 0.25 reference lines | Loan PSI stays under 0.03 until July, reaches 0.134 in August and peaks at 0.202 in September; insurance stays low |
+| PSI by Feature | Bar, conditional colour | Interest rate (0.162) is the one input that moved; the rest are 0.035 or lower |
+| Loan Candidates - Test AUC, Insurance Candidates - RMSE | Bar charts | All loan models sit within 0.02 AUC; the champion is highlighted |
+| Model Registry Event Log | Table, event colours | Every trained / promoted / challenger rejected / retrain skipped decision, newest first |
+| Interval Coverage by Decile | Column with 80% target | Coverage is 69-94% by decile; off-target deciles are flagged red |
+
+### 4.4 Outcomes
+
+1. **The risk ranking works and the approval rule makes money.** The riskiest decile defaults at 75.3% and holds 41.9% of all defaults (KS 0.554). The approved book has an 8.3% bad rate against 18.0% overall, while 58.5% of declined applications would have defaulted. Over the test window the rule earns about Rs 5.00 cr, where approving everything loses Rs 0.06 cr.
+2. **Risk is concentrated and easy to act on.** CIBIL under 650, FOIR above 80% and self-employed business loans are the clear hot spots. 27.6% of the book sits above 60% FOIR.
+3. **Drift is real, visible, and traced to one input.** From August the default rate jumps to 23.4% and approval falls to 73%. PSI crosses the 0.10 watch line and the interest-rate input accounts for it. This is why the project has monitoring and a champion/challenger retrain job.
+4. **The insurance model earns its complexity.** RMSE is 24% below the linear baseline (R² 0.825 vs 0.696). Price is driven by age and smoker status, not occupation, and the smoker loading sits in protection plans (Health 4.77x), not investment-linked ones.
+5. **Known limits are shown, not hidden.** Interval coverage misses the 80% target in some deciles (69% in decile 7), and PSI sat in the watch band, not alert. Both are reported in the model cards and under the limitations below.
+
+> **About these images.** They are rendered from the project's own outputs (`reports/`, `models/registry.json` and the cleaned data) to the Power BI report layout and visual types described above. They are design renders, not screenshots captured from Power BI Desktop.
+
+## 5. Repository map
 
 | Path | What |
 |---|---|
@@ -87,7 +188,7 @@ How to read the table:
 | `reports/` | comparison tables, figures, drift reports, data-quality report |
 | `tests/` | 22 tests: cleaning, metrics, drift, SQL views (on SQLite), API contract |
 
-## 5. Quick start (free, local)
+## 6. Quick start (free, local)
 
 ```bash
 cp .env.example .env            # set your own passwords
@@ -119,7 +220,7 @@ docker compose --profile tools run --rm --service-ports mlflow-ui     # or: make
 # http://localhost:5000
 ```
 
-## 6. Limitations (stated up front)
+## 7. Limitations (stated up front)
 
 1. Synthetic data. The default outcome comes from a documented generator, so AUC measures the pipeline, not real credit risk.
 2. The money rule uses assumptions in `config.py` (cost of funds 7.5%, EAD 65%, recoveries estimated from history).
